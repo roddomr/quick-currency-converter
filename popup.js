@@ -1,0 +1,261 @@
+// Popup script for currency converter extension
+
+const CURRENCIES = {
+    USD: { name: 'US Dollar', symbol: '$', flag: '🇺🇸' },
+    EUR: { name: 'Euro', symbol: '€', flag: '🇪🇺' },
+    GBP: { name: 'British Pound', symbol: '£', flag: '🇬🇧' },
+    JPY: { name: 'Japanese Yen', symbol: '¥', flag: '🇯🇵' },
+    MXN: { name: 'Mexican Peso', symbol: '$', flag: '🇲🇽' },
+    CAD: { name: 'Canadian Dollar', symbol: '$', flag: '🇨🇦' },
+    AUD: { name: 'Australian Dollar', symbol: '$', flag: '🇦🇺' },
+    CHF: { name: 'Swiss Franc', symbol: 'Fr', flag: '🇨🇭' },
+    CNY: { name: 'Chinese Yuan', symbol: '¥', flag: '🇨🇳' },
+    INR: { name: 'Indian Rupee', symbol: '₹', flag: '🇮🇳' },
+    KRW: { name: 'South Korean Won', symbol: '₩', flag: '🇰🇷' },
+    BRL: { name: 'Brazilian Real', symbol: 'R$', flag: '🇧🇷' },
+    RUB: { name: 'Russian Ruble', symbol: '₽', flag: '🇷🇺' },
+    ZAR: { name: 'South African Rand', symbol: 'R', flag: '🇿🇦' },
+    SGD: { name: 'Singapore Dollar', symbol: '$', flag: '🇸🇬' },
+    HKD: { name: 'Hong Kong Dollar', symbol: '$', flag: '🇭🇰' },
+    SEK: { name: 'Swedish Krona', symbol: 'kr', flag: '🇸🇪' },
+    NOK: { name: 'Norwegian Krone', symbol: 'kr', flag: '🇳🇴' },
+    DKK: { name: 'Danish Krone', symbol: 'kr', flag: '🇩🇰' },
+    PLN: { name: 'Polish Zloty', symbol: 'zł', flag: '🇵🇱' },
+    COP: { name: 'Colombian Peso', symbol: '$', flag: '🇨🇴' },
+    ARS: { name: 'Argentine Peso', symbol: '$', flag: '🇦🇷' },
+    CLP: { name: 'Chilean Peso', symbol: '$', flag: '🇨🇱' },
+    PEN: { name: 'Peruvian Sol', symbol: 'S/', flag: '🇵🇪' }
+};
+
+const POPULAR_RATES = ['EUR', 'GBP', 'MXN', 'JPY', 'CAD', 'AUD'];
+
+let currentRates = {};
+let settings = {
+    sourceCurrency: 'USD',
+    targetCurrency: 'MXN'
+};
+
+// DOM elements
+const elements = {
+    amount: document.getElementById('amount'),
+    fromCurrency: document.getElementById('fromCurrency'),
+    toCurrency: document.getElementById('toCurrency'),
+    swapBtn: document.getElementById('swapBtn'),
+    resultAmount: document.getElementById('resultAmount'),
+    resultCurrency: document.getElementById('resultCurrency'),
+    rateInfo: document.getElementById('rateInfo'),
+    defaultSource: document.getElementById('defaultSource'),
+    defaultTarget: document.getElementById('defaultTarget'),
+    saveSettings: document.getElementById('saveSettings'),
+    ratesGrid: document.getElementById('ratesGrid'),
+    ratesUpdated: document.getElementById('ratesUpdated'),
+    refreshRates: document.getElementById('refreshRates')
+};
+
+// Initialize
+document.addEventListener('DOMContentLoaded', init);
+
+async function init() {
+    populateCurrencySelects();
+    await loadSettings();
+    await fetchRates();
+    setupEventListeners();
+    convert();
+}
+
+// Populate currency dropdowns
+function populateCurrencySelects() {
+    const selects = [
+        elements.fromCurrency,
+        elements.toCurrency,
+        elements.defaultSource,
+        elements.defaultTarget
+    ];
+
+    selects.forEach(select => {
+        select.innerHTML = '';
+        Object.entries(CURRENCIES).forEach(([code, data]) => {
+            const option = document.createElement('option');
+            option.value = code;
+            option.textContent = `${data.flag} ${code} - ${data.name}`;
+            select.appendChild(option);
+        });
+    });
+}
+
+// Load settings from storage
+async function loadSettings() {
+    return new Promise(resolve => {
+        chrome.storage.sync.get(['sourceCurrency', 'targetCurrency'], result => {
+            if (result.sourceCurrency) settings.sourceCurrency = result.sourceCurrency;
+            if (result.targetCurrency) settings.targetCurrency = result.targetCurrency;
+
+            elements.fromCurrency.value = settings.sourceCurrency;
+            elements.toCurrency.value = settings.targetCurrency;
+            elements.defaultSource.value = settings.sourceCurrency;
+            elements.defaultTarget.value = settings.targetCurrency;
+
+            resolve();
+        });
+    });
+}
+
+// Fetch exchange rates
+async function fetchRates() {
+    const baseCurrency = elements.fromCurrency.value;
+
+    return new Promise(resolve => {
+        chrome.runtime.sendMessage({ action: 'getRates', base: baseCurrency }, response => {
+            if (response && response.success) {
+                currentRates = response.rates;
+                updateRatesGrid();
+                elements.ratesUpdated.textContent = `Last updated: ${new Date().toLocaleTimeString()}`;
+            }
+            resolve();
+        });
+    });
+}
+
+// Force refresh rates (clear cache and fetch new)
+async function forceRefreshRates() {
+    const baseCurrency = elements.fromCurrency.value;
+
+    // Add spinning animation
+    elements.refreshRates.classList.add('spinning');
+
+    return new Promise(resolve => {
+        chrome.runtime.sendMessage({ action: 'forceRefresh', base: baseCurrency }, response => {
+            // Remove spinning animation
+            elements.refreshRates.classList.remove('spinning');
+
+            if (response && response.success) {
+                currentRates = response.rates;
+                updateRatesGrid();
+                elements.ratesUpdated.textContent = `Last updated: ${new Date().toLocaleTimeString()} ✓`;
+                convert();
+            } else {
+                elements.ratesUpdated.textContent = `Update failed. Try again.`;
+            }
+            resolve();
+        });
+    });
+}
+
+// Update popular rates grid
+function updateRatesGrid() {
+    const baseCurrency = elements.fromCurrency.value;
+    elements.ratesGrid.innerHTML = '';
+
+    POPULAR_RATES.forEach(currency => {
+        if (currency === baseCurrency) return;
+
+        const rate = currentRates[currency];
+        if (!rate) return;
+
+        const card = document.createElement('div');
+        card.className = 'rate-card';
+        card.innerHTML = `
+      <span class="rate-currency">${CURRENCIES[currency].flag} ${currency}</span>
+      <span class="rate-value">${rate.toFixed(4)}</span>
+    `;
+        elements.ratesGrid.appendChild(card);
+    });
+}
+
+// Convert currency
+function convert() {
+    const amount = parseFloat(elements.amount.value) || 0;
+    const fromCurrency = elements.fromCurrency.value;
+    const toCurrency = elements.toCurrency.value;
+
+    if (fromCurrency === toCurrency) {
+        elements.resultAmount.textContent = formatNumber(amount);
+        elements.resultCurrency.textContent = toCurrency;
+        elements.rateInfo.textContent = 'Same currency';
+        return;
+    }
+
+    const rate = currentRates[toCurrency];
+    if (!rate) {
+        elements.resultAmount.textContent = '--';
+        elements.rateInfo.textContent = 'Rate not available';
+        return;
+    }
+
+    const result = amount * rate;
+    elements.resultAmount.textContent = formatNumber(result);
+    elements.resultCurrency.textContent = toCurrency;
+    elements.rateInfo.textContent = `1 ${fromCurrency} = ${rate.toFixed(4)} ${toCurrency}`;
+}
+
+// Format number with commas
+function formatNumber(num) {
+    return new Intl.NumberFormat('en-US', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+    }).format(num);
+}
+
+// Setup event listeners
+function setupEventListeners() {
+    // Amount input
+    elements.amount.addEventListener('input', convert);
+
+    // Currency selects
+    elements.fromCurrency.addEventListener('change', async () => {
+        await fetchRates();
+        convert();
+    });
+
+    elements.toCurrency.addEventListener('change', convert);
+
+    // Swap button - swaps currencies AND updates amount to the converted value
+    elements.swapBtn.addEventListener('click', async () => {
+        // Get the current converted result before swapping
+        const currentAmount = parseFloat(elements.amount.value) || 0;
+        const rate = currentRates[elements.toCurrency.value];
+        const convertedAmount = rate ? currentAmount * rate : currentAmount;
+
+        // Swap the currencies
+        const temp = elements.fromCurrency.value;
+        elements.fromCurrency.value = elements.toCurrency.value;
+        elements.toCurrency.value = temp;
+
+        // Update the amount to the converted value (rounded to 2 decimals)
+        elements.amount.value = convertedAmount.toFixed(2);
+
+        // Fetch new rates for the new base currency and convert
+        await fetchRates();
+        convert();
+    });
+
+    // Save settings
+    elements.saveSettings.addEventListener('click', saveSettings);
+
+    // Refresh rates button
+    elements.refreshRates.addEventListener('click', forceRefreshRates);
+}
+
+// Save settings
+function saveSettings() {
+    const sourceCurrency = elements.defaultSource.value;
+    const targetCurrency = elements.defaultTarget.value;
+
+    chrome.storage.sync.set({ sourceCurrency, targetCurrency }, () => {
+        // Visual feedback
+        const btn = elements.saveSettings;
+        const originalText = btn.innerHTML;
+        btn.innerHTML = `
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <polyline points="20 6 9 17 4 12"/>
+      </svg>
+      Saved!
+    `;
+        btn.style.background = 'linear-gradient(135deg, #10b981 0%, #059669 100%)';
+
+        setTimeout(() => {
+            btn.innerHTML = originalText;
+            btn.style.background = '';
+        }, 2000);
+    });
+}

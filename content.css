@@ -1,0 +1,198 @@
+#currency-converter-tooltip {
+  position: absolute;
+  z-index: 2147483647;
+  min-width: 280px;
+  max-width: 350px;
+  background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+  border-radius: 16px;
+  box-shadow: 
+    0 20px 60px rgba(0, 0, 0, 0.4),
+    0 0 0 1px rgba(255, 255, 255, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+  display: none;
+  overflow: hidden;
+  animation: cct-slideIn 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes cct-slideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.cct-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  background: linear-gradient(90deg, rgba(102, 126, 234, 0.2) 0%, rgba(118, 75, 162, 0.2) 100%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.cct-icon {
+  font-size: 20px;
+}
+
+.cct-title {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.9);
+  letter-spacing: 0.3px;
+}
+
+.cct-close {
+  width: 24px;
+  height: 24px;
+  border: none;
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.6);
+  border-radius: 50%;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s ease;
+}
+
+.cct-close:hover {
+  background: rgba(255, 100, 100, 0.3);
+  color: #ff6b6b;
+  transform: rotate(90deg);
+}
+
+.cct-content {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 16px;
+  gap: 12px;
+}
+
+.cct-original,
+.cct-converted {
+  flex: 1;
+  text-align: center;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.cct-original {
+  color: #a8dadc;
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.cct-converted {
+  background: linear-gradient(135deg, rgba(102, 126, 234, 0.3) 0%, rgba(118, 75, 162, 0.3) 100%);
+  color: #fff;
+  font-size: 18px;
+  font-weight: 700;
+  box-shadow: 
+    0 4px 15px rgba(102, 126, 234, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.cct-arrow {
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 18px;
+  animation: cct-pulse 2s infinite;
+}
+
+@keyframes cct-pulse {
+  0%, 100% { opacity: 0.5; transform: translateX(0); }
+  50% { opacity: 1; transform: translateX(3px); }
+}
+
+.cct-rate {
+  padding: 10px 16px 16px;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 11px;
+  letter-spacing: 0.5px;
+}
+
+.cct-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 30px 16px;
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 14px;
+}
+
+.cct-spinner {
+  width: 20px;
+  height: 20px;
+  border: 2px solid rgba(255, 255, 255, 0.1);
+  border-top-color: #667eea;
+  border-radius: 50%;
+  animation: cct-spin 0.8s linear infinite;
+}
+
+@keyframes cct-spin {
+  to { transform: rotate(360deg); }
+}
+
+.cct-error {
+  padding: 20px 16px;
+  text-align: center;
+  color: #ff6b6b;
+  font-size: 13px;
+}
+
+/* Dark mode adjustments */
+@media (prefers-color-scheme: light) {
+  #currency-converter-tooltip {
+    background: linear-gradient(135deg, #f8f9fa 0%, #e9ecef 100%);
+    box-shadow: 
+      0 20px 60px rgba(0, 0, 0, 0.15),
+      0 0 0 1px rgba(0, 0, 0, 0.05);
+  }
+  
+  .cct-header {
+    background: linear-gradient(90deg, rgba(102, 126, 234, 0.1) 0%, rgba(118, 75, 162, 0.1) 100%);
+    border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+  }
+  
+  .cct-title {
+    color: #333;
+  }
+  
+  .cct-close {
+    background: rgba(0, 0, 0, 0.05);
+    color: rgba(0, 0, 0, 0.4);
+  }
+  
+  .cct-original {
+    background: rgba(0, 0, 0, 0.03);
+    color: #457b9d;
+  }
+  
+  .cct-converted {
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    color: #fff;
+  }
+  
+  .cct-arrow {
+    color: rgba(0, 0, 0, 0.3);
+  }
+  
+  .cct-rate {
+    color: rgba(0, 0, 0, 0.4);
+  }
+  
+  .cct-loading {
+    color: rgba(0, 0, 0, 0.5);
+  }
+}
