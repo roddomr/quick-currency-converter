@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Quick Currency Converter - Demo</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: linear-gradient(135deg, #0f0f1a 0%, #1a1a2e 50%, #16213e 100%);
+      min-height: 100vh;
+      color: #fff;
+      padding: 40px 20px;
+    }
+    
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+    }
+    
+    .header {
+      text-align: center;
+      margin-bottom: 60px;
+    }
+    
+    .header h1 {
+      font-size: 48px;
+      font-weight: 700;
+      background: linear-gradient(90deg, #667eea, #764ba2, #f093fb);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+      margin-bottom: 16px;
+    }
+    
+    .header p {
+      font-size: 20px;
+      color: rgba(255,255,255,0.6);
+      max-width: 600px;
+      margin: 0 auto;
+    }
+    
+    .badge {
+      display: inline-block;
+      padding: 6px 16px;
+      background: rgba(102, 126, 234, 0.2);
+      border: 1px solid rgba(102, 126, 234, 0.3);
+      border-radius: 20px;
+      font-size: 12px;
+      color: #667eea;
+      margin-top: 20px;
+    }
+    
+    .demo-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 40px;
+      margin-bottom: 60px;
+    }
+    
+    @media (max-width: 900px) {
+      .demo-grid { grid-template-columns: 1fr; }
+    }
+    
+    .demo-card {
+      background: rgba(255,255,255,0.03);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 24px;
+      padding: 32px;
+      position: relative;
+      overflow: hidden;
+    }
+    
+    .demo-card::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 4px;
+      background: linear-gradient(90deg, #667eea, #764ba2);
+    }
+    
+    .demo-card h3 {
+      font-size: 20px;
+      margin-bottom: 8px;
+      color: #fff;
+    }
+    
+    .demo-card p {
+      font-size: 14px;
+      color: rgba(255,255,255,0.5);
+      margin-bottom: 24px;
+    }
+    
+    /* Simulated Popup */
+    .popup-preview {
+      width: 320px;
+      margin: 0 auto;
+      background: linear-gradient(135deg, #0f0f1a 0%, #1a1a2e 100%);
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+    }
+    
+    .popup-header {
+      padding: 16px 20px;
+      background: linear-gradient(90deg, rgba(102, 126, 234, 0.15), rgba(118, 75, 162, 0.15));
+      border-bottom: 1px solid rgba(255,255,255,0.1);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    
+    .popup-header .icon { font-size: 28px; }
+    
+    .popup-header h4 {
+      font-size: 16px;
+      background: linear-gradient(90deg, #667eea, #764ba2);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    
+    .popup-header span {
+      font-size: 10px;
+      color: rgba(255,255,255,0.5);
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+    
+    .popup-body { padding: 20px; }
+    
+    .popup-input {
+      width: 100%;
+      padding: 14px 16px;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 12px;
+      color: #fff;
+      font-size: 24px;
+      font-weight: 600;
+      margin-bottom: 16px;
+      text-align: center;
+    }
+    
+    .currency-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    
+    .currency-select {
+      flex: 1;
+      padding: 12px;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 10px;
+      color: #fff;
+      font-size: 13px;
+      text-align: center;
+    }
+    
+    .swap-btn {
+      width: 40px;
+      height: 40px;
+      background: linear-gradient(135deg, #667eea, #764ba2);
+      border: none;
+      border-radius: 10px;
+      color: #fff;
+      font-size: 18px;
+      cursor: pointer;
+    }
+    
+    .result-box {
+      padding: 24px;
+      background: linear-gradient(135deg, rgba(102, 126, 234, 0.2), rgba(118, 75, 162, 0.2));
+      border-radius: 16px;
+      text-align: center;
+      border: 1px solid rgba(255,255,255,0.1);
+    }
+    
+    .result-amount {
+      font-size: 36px;
+      font-weight: 700;
+      color: #fff;
+    }
+    
+    .result-currency {
+      font-size: 14px;
+      color: rgba(255,255,255,0.6);
+      letter-spacing: 2px;
+    }
+    
+    /* Simulated Tooltip */
+    .tooltip-demo {
+      position: relative;
+      padding: 40px;
+      background: rgba(0,0,0,0.3);
+      border-radius: 12px;
+    }
+    
+    .price-tag {
+      display: inline-block;
+      font-size: 32px;
+      font-weight: 700;
+      color: #fff;
+      padding: 8px 16px;
+      background: rgba(102, 126, 234, 0.1);
+      border: 2px dashed #667eea;
+      border-radius: 8px;
+      margin-bottom: 20px;
+    }
+    
+    .tooltip-preview {
+      position: absolute;
+      top: 100px;
+      left: 50%;
+      transform: translateX(-50%);
+      min-width: 260px;
+      background: linear-gradient(135deg, #1a1a2e, #16213e);
+      border-radius: 16px;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.4), 0 0 0 1px rgba(255,255,255,0.1);
+      overflow: hidden;
+      animation: tooltipPulse 2s ease-in-out infinite;
+    }
+    
+    @keyframes tooltipPulse {
+      0%, 100% { transform: translateX(-50%) translateY(0); }
+      50% { transform: translateX(-50%) translateY(-5px); }
+    }
+    
+    .tooltip-header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 16px;
+      background: linear-gradient(90deg, rgba(102, 126, 234, 0.2), rgba(118, 75, 162, 0.2));
+      border-bottom: 1px solid rgba(255,255,255,0.1);
+    }
+    
+    .tooltip-header span { font-size: 13px; color: rgba(255,255,255,0.8); }
+    
+    .tooltip-content {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 20px 16px;
+      gap: 12px;
+    }
+    
+    .tooltip-value {
+      text-align: center;
+      padding: 10px 14px;
+      border-radius: 10px;
+    }
+    
+    .tooltip-value.from {
+      background: rgba(255,255,255,0.05);
+      color: #a8dadc;
+    }
+    
+    .tooltip-value.to {
+      background: linear-gradient(135deg, rgba(102, 126, 234, 0.3), rgba(118, 75, 162, 0.3));
+      color: #fff;
+      font-weight: 700;
+    }
+    
+    .tooltip-arrow { color: rgba(255,255,255,0.5); }
+    
+    .tooltip-rate {
+      padding: 10px 16px;
+      text-align: center;
+      font-size: 11px;
+      color: rgba(255,255,255,0.4);
+    }
+    
+    /* Features */
+    .features {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 20px;
+      margin-bottom: 60px;
+    }
+    
+    @media (max-width: 900px) {
+      .features { grid-template-columns: repeat(2, 1fr); }
+    }
+    
+    .feature {
+      padding: 24px;
+      background: rgba(255,255,255,0.03);
+      border: 1px solid rgba(255,255,255,0.05);
+      border-radius: 16px;
+      text-align: center;
+    }
+    
+    .feature-icon {
+      font-size: 32px;
+      margin-bottom: 12px;
+    }
+    
+    .feature h4 {
+      font-size: 14px;
+      margin-bottom: 8px;
+    }
+    
+    .feature p {
+      font-size: 12px;
+      color: rgba(255,255,255,0.5);
+    }
+    
+    /* Tech Stack */
+    .tech-stack {
+      text-align: center;
+      padding: 40px;
+      background: rgba(255,255,255,0.02);
+      border-radius: 24px;
+      border: 1px solid rgba(255,255,255,0.05);
+    }
+    
+    .tech-stack h3 {
+      margin-bottom: 24px;
+      color: rgba(255,255,255,0.7);
+    }
+    
+    .tech-tags {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+    }
+    
+    .tech-tag {
+      padding: 10px 20px;
+      background: rgba(102, 126, 234, 0.1);
+      border: 1px solid rgba(102, 126, 234, 0.2);
+      border-radius: 8px;
+      font-size: 13px;
+      color: #a8dadc;
+    }
+    
+    .footer {
+      text-align: center;
+      margin-top: 60px;
+      padding-top: 40px;
+      border-top: 1px solid rgba(255,255,255,0.1);
+    }
+    
+    .footer p {
+      color: rgba(255,255,255,0.4);
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <h1>💱 Quick Currency Converter</h1>
+      <p>A Chrome extension for real-time currency conversion with intelligent text selection</p>
+      <span class="badge">Chrome Extension • Manifest V3</span>
+    </header>
+    
+    <div class="demo-grid">
+      <!-- Popup Demo -->
+      <div class="demo-card">
+        <h3>Popup Interface</h3>
+        <p>Clean, modern converter with live exchange rates</p>
+        
+        <div class="popup-preview">
+          <div class="popup-header">
+            <span class="icon">💱</span>
+            <div>
+              <h4>Quick Currency</h4>
+              <span>Real-time conversion</span>
+            </div>
+          </div>
+          <div class="popup-body">
+            <div class="popup-input">1,070.00</div>
+            <div class="currency-row">
+              <div class="currency-select">🇺🇸 USD</div>
+              <button class="swap-btn">⇅</button>
+              <div class="currency-select">🇲🇽 MXN</div>
+            </div>
+            <div class="result-box">
+              <div class="result-amount">19,153.00</div>
+              <div class="result-currency">MXN</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      
+      <!-- Tooltip Demo -->
+      <div class="demo-card">
+        <h3>Smart Selection Tooltip</h3>
+        <p>Select any price on a webpage to convert instantly</p>
+        
+        <div class="tooltip-demo">
+          <div class="price-tag">$2,850</div>
+          <p style="font-size: 13px; color: rgba(255,255,255,0.4); margin-bottom: 60px;">
+            ↑ Select any currency amount
+          </p>
+          
+          <div class="tooltip-preview">
+            <div class="tooltip-header">
+              <span>💱</span>
+              <span>Currency Converter</span>
+            </div>
+            <div class="tooltip-content">
+              <div class="tooltip-value from">2,850.00 USD</div>
+              <span class="tooltip-arrow">→</span>
+              <div class="tooltip-value to">50,977.50 MXN</div>
+            </div>
+            <div class="tooltip-rate">1 USD = 17.8868 MXN</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    
+    <!-- Features -->
+    <div class="features">
+      <div class="feature">
+        <div class="feature-icon">🎯</div>
+        <h4>Smart Trigger</h4>
+        <p>Auto-converts $ € £ symbols, Alt+select for plain numbers</p>
+      </div>
+      <div class="feature">
+        <div class="feature-icon">⚡</div>
+        <h4>Real-Time Rates</h4>
+        <p>Live exchange rates with 30-min intelligent caching</p>
+      </div>
+      <div class="feature">
+        <div class="feature-icon">🔄</div>
+        <h4>Swap & Convert</h4>
+        <p>One-click currency swap with value preservation</p>
+      </div>
+      <div class="feature">
+        <div class="feature-icon">💾</div>
+        <h4>Sync Settings</h4>
+        <p>Preferences sync across Chrome devices</p>
+      </div>
+    </div>
+    
+    <!-- Tech Stack -->
+    <div class="tech-stack">
+      <h3>Built With</h3>
+      <div class="tech-tags">
+        <span class="tech-tag">JavaScript ES6+</span>
+        <span class="tech-tag">Chrome Extensions API</span>
+        <span class="tech-tag">Manifest V3</span>
+        <span class="tech-tag">Service Workers</span>
+        <span class="tech-tag">REST API Integration</span>
+        <span class="tech-tag">CSS3 Animations</span>
+      </div>
+    </div>
+    
+    <footer class="footer">
+      <p>Developed as a productivity tool for international pricing • 2026</p>
+    </footer>
+  </div>
+</body>
+</html>
