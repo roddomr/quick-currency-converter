@@ -66,14 +66,14 @@ try {
 
 // Currency patterns for detection
 const CURRENCY_PATTERNS = {
-    USD: /\$\s?[\d,]+\.?\d*/g,
-    EUR: /€\s?[\d,]+\.?\d*/g,
-    GBP: /£\s?[\d,]+\.?\d*/g,
-    JPY: /¥\s?[\d,]+\.?\d*/g,
-    MXN: /MX\$?\s?[\d,]+\.?\d*/gi,
-    BRL: /R\$\s?[\d,]+\.?\d*/g,
-    CAD: /C\$\s?[\d,]+\.?\d*/g,
-    AUD: /A\$\s?[\d,]+\.?\d*/g
+    USD: /\$ ?[\d,]+(?:\.\d+)?/g,
+    EUR: /€ ?[\d,]+(?:\.\d+)?/g,
+    GBP: /£ ?[\d,]+(?:\.\d+)?/g,
+    JPY: /¥ ?[\d,]+(?:\.\d+)?/g,
+    MXN: /MX\$? ?[\d,]+(?:\.\d+)?/gi,
+    BRL: /R\$ ?[\d,]+(?:\.\d+)?/g,
+    CAD: /C\$ ?[\d,]+(?:\.\d+)?/g,
+    AUD: /A\$ ?[\d,]+(?:\.\d+)?/g
 };
 
 // Symbol to currency mapping. Every entry in hasCurrencySymbol must appear here.
@@ -107,8 +107,37 @@ const SUPPORTED_CURRENCY_CODES = [
     'COP', 'ARS', 'CLP', 'PEN', 'ILS', 'THB', 'PHP'
 ];
 
-// Symbols and tokens that may sit between an ISO code and its amount.
-const CODE_AMOUNT_GAP = '(?:\\s|\\u00A0|\\u202F|MX\\$|R\\$|C\\$|A\\$|zł|kr|[€£¥₹₽₩₪฿₱$])*';
+// Selected text longer than this is no match and never reaches a regex.
+const MAX_SELECTION_LENGTH = 300;
+
+// One character class, no alternation. Every whitespace run becomes a single
+// ASCII space so later patterns only mention " ".
+function normalizeSelectionWhitespace(text) {
+    return text.replace(/[\s\u00A0\u202F]+/g, ' ');
+}
+
+// A "." that is not between two digits is a sentence ending or an abbreviation
+// ("$100.", "ca. $5"), not part of the amount. "1..2" stays malformed.
+function dropPeriodsNotBetweenDigits(text) {
+    if (text.indexOf('..') !== -1) return null;
+    let out = '';
+    for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (ch !== '.') {
+            out += ch;
+            continue;
+        }
+        const prevDigit = i > 0 && text[i - 1] >= '0' && text[i - 1] <= '9';
+        const nextDigit = i + 1 < text.length && text[i + 1] >= '0' && text[i + 1] <= '9';
+        if (prevDigit && nextDigit) out += ch;
+    }
+    return out;
+}
+
+// Symbols that may sit between an ISO code and its amount. Whitespace is
+// already an ASCII space. Each alternative starts with a different character,
+// so the * cannot re-split one run.
+const CODE_AMOUNT_GAP = '(?: |MX\\$|R\\$|C\\$|A\\$|zł|kr|[€£¥₹₽₩₪฿₱$])*';
 
 // "kr" and "zł" count only as whole tokens next to a number, never inside a word
 // ("okra", "kronor", "złoty") and never as a lone "kr" in prose.
@@ -121,7 +150,7 @@ function isCurrencyTokenNextToNumber(text, token) {
         const end = start + token.length;
         const before = text.slice(0, start);
         const after = text.slice(end);
-        if (/[\d][\s\u00A0\u202F]*$/.test(before) || /^[\s\u00A0\u202F]*[\d]/.test(after)) {
+        if (/\d *$/.test(before) || /^ *\d/.test(after)) {
             return true;
         }
     }
@@ -153,10 +182,18 @@ function findAdjacentIsoCode(text) {
     return null;
 }
 
-// Detect currency from text
+// Detect currency from text. Longer selections are no match: the default
+// source currency, with no regex.
 function detectCurrency(text) {
+    if (typeof text !== 'string' || text.length > MAX_SELECTION_LENGTH) {
+        return settings.sourceCurrency;
+    }
+    return detectCurrencyUncapped(text);
+}
+
+function detectCurrencyUncapped(text) {
     if (typeof text !== 'string') return settings.sourceCurrency;
-    const cleanText = text.trim();
+    const cleanText = normalizeSelectionWhitespace(text).trim();
 
     const isoCode = findAdjacentIsoCode(cleanText);
     if (isoCode) return isoCode;
@@ -209,36 +246,52 @@ function normalizeAmount(cleaned) {
         const head = parts[0];
         const tail = parts[1];
         if (!/^\d+$/.test(head) || !/^\d+$/.test(tail)) return null;
-        // DECISION: a lone separator followed by exactly 3 digits is a thousands
-        // separator, so "1.234" and "1,234" mean 1234. A lone separator followed
+        // DECISION (#6): a lone separator followed by exactly 3 digits is a
+        // thousands separator, so "1.234" and "1,234" mean 1234. "1.500" and
+        // "100.000" stay thousands (1500 and 100000). A lone separator followed
         // by 1-2 digits is the decimal point ("12,50" → 12.5, "0.99" → 0.99).
+        // When the integer part is 0, that same separator is a decimal even if
+        // the fraction has 3 digits: "0.125" is 0.125 and "0,500" is 0.5.
+        if (/^0+$/.test(head)) return '0.' + tail;
         if (tail.length === 3) return head + tail;
         if (tail.length <= 2) return head + '.' + tail;
         if (separator === '.' && tail.length > 3) return head + '.' + tail;
         return null;
     }
 
-    // Repeated separators are thousands groups only when every group is 3 digits.
-    // "1,234,567" is valid; "1,2,3" and "1..2" are not a number.
+    // Western thousands: every group after the first is 3 digits ("1,234,567").
+    // Indian grouping: groups of 2 digits before a final group of 3 ("1,23,456").
+    // "1,2,3" and "1..2" are not a number.
     if (!/^\d+$/.test(parts[0])) return null;
-    for (let i = 1; i < parts.length; i++) {
-        if (!/^\d{3}$/.test(parts[i])) return null;
-    }
+    const groups = parts.slice(1);
+    const western = groups.every((part) => part.length === 3);
+    const indian = groups[groups.length - 1].length === 3
+        && groups.slice(0, -1).every((part) => part.length === 2);
+    if (!western && !indian) return null;
     return parts.join('');
 }
 
 // Extract numeric value from text. Returns a finite number, or null for no match.
-// Never returns NaN or Infinity.
+// Never returns NaN or Infinity. Selections over 300 characters are no match.
 function extractAmount(text) {
+    if (typeof text !== 'string' || text.length > MAX_SELECTION_LENGTH) return null;
+    return extractAmountUncapped(text);
+}
+
+function extractAmountUncapped(text) {
     try {
         if (typeof text !== 'string') return null;
 
+        const folded = dropPeriodsNotBetweenDigits(normalizeSelectionWhitespace(text));
+        if (folded == null) return null;
+
         // Space, NBSP (U+00A0) and narrow NBSP (U+202F) are thousands separators.
-        let cleaned = text.replace(/[\u00A0\u202F]/g, ' ').replace(/[^\d., ]/g, '').trim();
+        // Whitespace is already a single ASCII space.
+        let cleaned = folded.replace(/[^\d., ]/g, '').trim();
         if (!cleaned) return null;
 
         cleaned = cleaned.replace(/(\d) (?=\d{3}(?!\d))/g, '$1');
-        if (/\s/.test(cleaned)) return null;
+        if (cleaned.indexOf(' ') !== -1) return null;
 
         const normalized = normalizeAmount(cleaned);
         if (normalized == null) return null;
@@ -377,9 +430,15 @@ function formatCurrency(amount, currency) {
     }).format(amount);
 }
 
-// Check if text contains a currency symbol
+// Check if text contains a currency symbol. A too-long selection does not.
 function hasCurrencySymbol(text) {
+    if (typeof text !== 'string' || text.length > MAX_SELECTION_LENGTH) return false;
+    return hasCurrencySymbolUncapped(text);
+}
+
+function hasCurrencySymbolUncapped(text) {
     if (typeof text !== 'string') return false;
+    text = normalizeSelectionWhitespace(text);
     const symbols = ['$', '€', '£', '¥', '₹', '₽', '₩', '₪', '฿', '₱', 'zł', 'kr'];
     // Uppercase supported codes only, at word boundaries.
     const currencyCodes = new RegExp('\\b(' + SUPPORTED_CURRENCY_CODES.join('|') + ')\\b');
@@ -403,7 +462,7 @@ function handleSelection(event) {
     const selection = window.getSelection();
     const selectedText = selection.toString().trim();
 
-    if (!selectedText) {
+    if (!selectedText || selectedText.length > MAX_SELECTION_LENGTH) {
         hideTooltip();
         return;
     }
