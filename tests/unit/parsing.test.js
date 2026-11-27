@@ -1,0 +1,473 @@
+import fs from 'fs';
+import path from 'path';
+import { describe, expect, it } from 'vitest';
+import { ROOT } from '../helpers/load-background.js';
+import { contentSource, loadContentFile, mountContent } from '../helpers/load-content.js';
+
+const api = loadContentFile();
+
+function titled(rows) {
+  return rows.map(([text, amount, currency, triggers]) => ({
+    // Vitest rewrites $1 / $100 in a formatted title, so the label cannot contain "$".
+    label: JSON.stringify(text).replaceAll('$', '＄'),
+    text,
+    amount,
+    currency,
+    triggers,
+  }));
+}
+
+function parsed(text) {
+  let amount;
+  let threw = null;
+  try {
+    amount = api.extractAmount(text);
+  } catch (error) {
+    threw = error;
+  }
+  return {
+    threw,
+    amount,
+    currency: api.detectCurrency(text),
+    triggers: api.hasCurrencySymbol(text),
+  };
+}
+
+const matches = [
+  // AC1. A lone separator plus exactly 3 digits is a thousands separator.
+  ['$1,234', 1234, 'USD', true],
+  ['MX$1,070', 1070, 'MXN', true],
+  ['MX$ 1,070', 1070, 'MXN', true],
+  ['1,234,567', 1234567, 'USD', false],
+  ['1.234.567', 1234567, 'USD', false],
+  ['12,500', 12500, 'USD', false],
+  ['12.500', 12500, 'USD', false],
+  ['¥ 1,000', 1000, 'JPY', true],
+  // AC2. A lone separator plus 1-2 digits is the decimal.
+  ['12,50', 12.5, 'USD', false],
+  ['12.50', 12.5, 'USD', false],
+  ['0,5', 0.5, 'USD', false],
+  ['0.5', 0.5, 'USD', false],
+  ['$0.99', 0.99, 'USD', true],
+  ['€12,50', 12.5, 'EUR', true],
+  // AC3. When both separators appear, the last one is the decimal.
+  ['1,234.56', 1234.56, 'USD', false],
+  ['1.234,56', 1234.56, 'USD', false],
+  ['1.234.567,89', 1234567.89, 'USD', false],
+  ['$1,234.56', 1234.56, 'USD', true],
+  ['1,234,567.89', 1234567.89, 'USD', false],
+  ['$1.234,56 MXN', 1234.56, 'MXN', true],
+  // AC4. Space, NBSP and narrow NBSP are thousands separators.
+  ['1 234,56 €', 1234.56, 'EUR', true],
+  ['1\u00A0234,56 €', 1234.56, 'EUR', true],
+  ['1\u202F234,56 €', 1234.56, 'EUR', true],
+  ['1 234 567', 1234567, 'USD', false],
+  ['1\u00A0234\u00A0567,89', 1234567.89, 'USD', false],
+  ['1\u202F234\u202F567', 1234567, 'USD', false],
+  // AC6. A lone 1.234 is 1234.
+  ['1.234', 1234, 'USD', false],
+  ['1,234', 1234, 'USD', false],
+  ['$1.234', 1234, 'USD', true],
+  ['1.234 €', 1234, 'EUR', true],
+  // AC7. New symbols work before and after the number.
+  ['₹100', 100, 'INR', true],
+  ['100₹', 100, 'INR', true],
+  ['₽100', 100, 'RUB', true],
+  ['100₽', 100, 'RUB', true],
+  ['₩100', 100, 'KRW', true],
+  ['100₩', 100, 'KRW', true],
+  ['₪100', 100, 'ILS', true],
+  ['100₪', 100, 'ILS', true],
+  ['฿100', 100, 'THB', true],
+  ['100฿', 100, 'THB', true],
+  ['₱100', 100, 'PHP', true],
+  ['100₱', 100, 'PHP', true],
+  ['zł 100', 100, 'PLN', true],
+  ['100 zł', 100, 'PLN', true],
+  ['100zł', 100, 'PLN', true],
+  ['zł100', 100, 'PLN', true],
+  // AC8. kr defaults to SEK and an adjacent ISO code overrides it.
+  ['100 kr', 100, 'SEK', true],
+  ['kr 100', 100, 'SEK', true],
+  ['100kr', 100, 'SEK', true],
+  ['kr100', 100, 'SEK', true],
+  ['100 kr NOK', 100, 'NOK', true],
+  ['NOK 100 kr', 100, 'NOK', true],
+  // AC9. Tokens, not substrings. Amount may still parse as the default currency.
+  ['okra costs 50', 50, 'USD', false],
+  ['100 kronor', 100, 'USD', false],
+  ['100kronor', 100, 'USD', false],
+  ['złoty 100', 100, 'USD', false],
+  ['okrakr 10', 10, 'USD', false],
+  // AC11. An adjacent uppercase ISO code wins over any symbol.
+  ['$100 MXN', 100, 'MXN', true],
+  ['MXN $100', 100, 'MXN', true],
+  ['MXN 100', 100, 'MXN', true],
+  ['€100 USD', 100, 'USD', true],
+  ['100 kr NOK', 100, 'NOK', true],
+  ['USD $100', 100, 'USD', true],
+  ['See USD rates: $100 MXN', 100, 'MXN', true],
+  // AC12. An unsupported code does not override the symbol.
+  ['$100 ABC', 100, 'USD', true],
+  // AC13. Uppercase only, at word boundaries. ALL and TOP are not supported.
+  ['$100 for ALL', 100, 'USD', true],
+  ['$5 TOP', 5, 'USD', true],
+  ['$100 mxn', 100, 'USD', true],
+  ['ALL $100', 100, 'USD', true],
+  ['$100 for all', 100, 'USD', true],
+  ['$5 top', 5, 'USD', true],
+  // AC14. Previously working amounts.
+  ['£5', 5, 'GBP', true],
+  ['¥1000', 1000, 'JPY', true],
+  ['1000 USD', 1000, 'USD', true],
+  ['100 EUR', 100, 'EUR', true],
+  ['100 CHF', 100, 'CHF', true],
+  ['  $1,234.56  ', 1234.56, 'USD', true],
+  ['$1,234.56 today', 1234.56, 'USD', true],
+  ['Total: €12,50 due', 12.5, 'EUR', true],
+  ['($1,234.56)', 1234.56, 'USD', true],
+  ['$100.00', 100, 'USD', true],
+  ['R$10', 10, 'BRL', true],
+  ['C$10', 10, 'CAD', true],
+  ['A$10', 10, 'AUD', true],
+  ['mx$50', 50, 'MXN', true],
+  // Boundaries that follow the same rules.
+  ['1 234', 1234, 'USD', false],
+  ['100 dollars', 100, 'USD', true],
+  ['50 euros', 50, 'EUR', true],
+  ['20 pesos', 20, 'MXN', true],
+  ['100 yen', 100, 'JPY', true],
+  ['SGD 100', 100, 'SGD', true],
+  ['100 ZAR', 100, 'ZAR', true],
+  ['100 DKK', 100, 'DKK', true],
+  ['100 PLN', 100, 'PLN', true],
+];
+
+const noMatch = [
+  '1,2,3',
+  '1..2',
+  '1.2.3',
+  ',50',
+  '1,',
+  '.50',
+  '50.',
+  '1.',
+  '.5',
+  '12,',
+  '',
+  '   ',
+  '$',
+  '€',
+  '£',
+  'kr',
+  'zł',
+  '1,2345',
+  '1 23',
+  '1 2345',
+  '1  234',
+  '$100 and $200',
+  '$100  $200',
+];
+
+describe('amount and currency parsing', () => {
+  it.each(titled(matches))('$label → $amount $currency (trigger $triggers)', ({ text, amount, currency, triggers }) => {
+    const result = parsed(text);
+    expect(result.threw).toBeNull();
+    expect(result.amount).toBe(amount);
+    expect(Number.isFinite(result.amount)).toBe(true);
+    expect(result.currency).toBe(currency);
+    expect(result.triggers).toBe(triggers);
+  });
+
+  it.each(noMatch.map((text) => ({ label: JSON.stringify(text).replaceAll('$', '＄'), text })))('$label is no match and not NaN or Infinity', ({ text }) => {
+    const result = parsed(text);
+    expect(result.threw).toBeNull();
+    expect(result.amount).toBeNull();
+  });
+
+  it('a lone kr in prose does not trigger, and there is no amount', () => {
+    const result = parsed('The word kr appears in this prose');
+    expect(result.amount).toBeNull();
+    expect(result.triggers).toBe(false);
+    expect(result.currency).toBe('USD');
+  });
+
+  it('kr never falls back to USD when it is a token next to a number', () => {
+    expect(parsed('100 kr').currency).toBe('SEK');
+    expect(parsed('kr 100').currency).toBe('SEK');
+    expect(parsed('100 kr').currency).not.toBe('USD');
+  });
+
+  it('a plain amount with no symbol uses the default source currency', () => {
+    expect(api.settings.sourceCurrency).toBe('USD');
+    expect(parsed('1070')).toEqual({ threw: null, amount: 1070, currency: 'USD', triggers: false });
+    expect(parsed('1,234,567').currency).toBe('USD');
+  });
+});
+
+describe('AC10 every hasCurrencySymbol symbol is in SYMBOL_TO_CURRENCY', () => {
+  const source = contentSource();
+  const body = source.slice(source.indexOf('function hasCurrencySymbol'));
+  const symbols = [...body.match(/const symbols = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)]
+    .map((match) => match[1]);
+
+  it('parses the symbol list and finds a mapping for each one', () => {
+    expect(symbols).toEqual(['$', '€', '£', '¥', '₹', '₽', '₩', '₪', '฿', '₱', 'zł', 'kr']);
+    for (const symbol of symbols) {
+      expect(api.SYMBOL_TO_CURRENCY).toHaveProperty(symbol);
+      expect(typeof api.SYMBOL_TO_CURRENCY[symbol]).toBe('string');
+      expect(api.SUPPORTED_CURRENCY_CODES).toContain(api.SYMBOL_TO_CURRENCY[symbol]);
+    }
+  });
+
+  it('maps each of those symbols before and after a number', () => {
+    const expected = {
+      '$': 'USD',
+      '€': 'EUR',
+      '£': 'GBP',
+      '¥': 'JPY',
+      '₹': 'INR',
+      '₽': 'RUB',
+      '₩': 'KRW',
+      '₪': 'ILS',
+      '฿': 'THB',
+      '₱': 'PHP',
+      'zł': 'PLN',
+      'kr': 'SEK',
+    };
+    for (const [symbol, currency] of Object.entries(expected)) {
+      expect(parsed(`${symbol}100`).currency).toBe(currency);
+      expect(parsed(`100${symbol}`).currency).toBe(currency);
+      expect(parsed(`${symbol}100`).triggers).toBe(true);
+      expect(parsed(`100${symbol}`).triggers).toBe(true);
+    }
+  });
+
+  it('leaves ALL and TOP out of the supported codes', () => {
+    expect(api.SUPPORTED_CURRENCY_CODES).not.toContain('ALL');
+    expect(api.SUPPORTED_CURRENCY_CODES).not.toContain('TOP');
+  });
+});
+
+describe('AC13 lowercase codes, word boundaries, and case', () => {
+  const rows = [
+    ['$100 mxn', 100, 'USD', true],
+    ['100 mxn', 100, 'MXN', false],
+    ['100 eur', 100, 'USD', false],
+    ['100 EUR', 100, 'EUR', true],
+    ['100 inr', 100, 'USD', false],
+    ['100 INR', 100, 'INR', true],
+    ['100 usd', 100, 'USD', false],
+    ['100 usd'.toUpperCase(), 100, 'USD', true],
+    ['100 gbp', 100, 'GBP', false],
+    ['100 jpy', 100, 'JPY', false],
+    ['100 chf', 100, 'USD', false],
+    ['100 CHF', 100, 'CHF', true],
+    ['100 brl', 100, 'USD', false],
+    ['100 cad', 100, 'USD', false],
+    ['100 aud', 100, 'USD', false],
+    ['100 cny', 100, 'USD', false],
+    ['100 CNY', 100, 'CNY', true],
+    ['100 kr nok', 100, 'SEK', true],
+    ['100 KR', 100, 'SEK', true],
+    ['100 Kr', 100, 'SEK', true],
+    ['100ZŁ', 100, 'USD', false],
+    ['ZŁ100', 100, 'USD', false],
+    ['100 zl', 100, 'USD', false],
+    ['€100USD', 100, 'EUR', true],
+    ['$100USD', 100, 'USD', true],
+    ['100USD', 100, 'USD', false],
+    ['$5 PEN', 5, 'PEN', true],
+  ];
+
+  it.each(titled(rows))('$label → $amount $currency trigger $triggers', ({ text, amount, currency, triggers }) => {
+    expect(parsed(text)).toMatchObject({ amount, currency, triggers });
+  });
+});
+
+describe('boundaries called out for this review', () => {
+  it('strips ASCII and Unicode minus signs and keeps a positive amount', () => {
+    expect(parsed('$-5')).toMatchObject({ amount: 5, currency: 'USD', triggers: true });
+    expect(parsed('-$5')).toMatchObject({ amount: 5, currency: 'USD', triggers: true });
+    expect(parsed('-€12,50')).toMatchObject({ amount: 12.5, currency: 'EUR', triggers: true });
+    expect(parsed('−100')).toMatchObject({ amount: 100, currency: 'USD', triggers: false });
+    expect(parsed('€−12,50')).toMatchObject({ amount: 12.5, currency: 'EUR', triggers: true });
+    expect(parsed('-5 USD')).toMatchObject({ amount: 5, currency: 'USD', triggers: true });
+  });
+
+  it('rejects a comma with 4 digits and keeps a long dot fraction', () => {
+    expect(parsed('1,2345').amount).toBeNull();
+    expect(parsed('1.23456')).toMatchObject({ amount: 1.23456, currency: 'USD' });
+    expect(parsed('1.2345')).toMatchObject({ amount: 1.2345, currency: 'USD' });
+  });
+
+  it('collapses a lone 3-digit fraction, including prices below 1', () => {
+    // Same rule as 1.234 = 1234. These inputs show what that does to real prices.
+    expect(parsed('$0.125')).toMatchObject({ amount: 125, currency: 'USD', triggers: true });
+    expect(parsed('$0.001')).toMatchObject({ amount: 1, currency: 'USD' });
+    expect(parsed('$0.500')).toMatchObject({ amount: 500, currency: 'USD' });
+    expect(parsed('$0.999')).toMatchObject({ amount: 999, currency: 'USD' });
+    expect(parsed('$1.500')).toMatchObject({ amount: 1500, currency: 'USD' });
+    expect(parsed('$100.000')).toMatchObject({ amount: 100000, currency: 'USD' });
+    expect(parsed('0,001').amount).toBe(1);
+  });
+
+  it('does not return Infinity for a huge digit string', () => {
+    expect(parsed(`1${'0'.repeat(400)}`).amount).toBeNull();
+    expect(parsed('9'.repeat(309)).amount).toBeNull();
+    expect(parsed('9'.repeat(308)).amount).toBe(1e308);
+    expect(Number.isFinite(parsed('9'.repeat(308)).amount)).toBe(true);
+  });
+
+  it('ignores fullwidth digits and does not throw', () => {
+    expect(parsed('１００').amount).toBeNull();
+    expect(parsed('$１００')).toMatchObject({ amount: null, currency: 'USD', triggers: true });
+    expect(parsed('＄100')).toMatchObject({ amount: 100, currency: 'USD', triggers: false });
+  });
+
+  it('glues a single space between two 3-digit amounts and rejects a double space', () => {
+    expect(parsed('$100 $200')).toMatchObject({ amount: 100200, currency: 'USD', triggers: true });
+    expect(parsed('$100 and $200').amount).toBeNull();
+    expect(parsed('$100 and €50').amount).toBeNull();
+  });
+
+  it('accepts a thin space only because the character is deleted', () => {
+    expect(parsed('1\u2009234')).toMatchObject({ amount: 1234, currency: 'USD', triggers: false });
+  });
+
+  it('does not throw on non-strings and returns no amount', () => {
+    for (const value of [null, undefined, 100, {}, [], true]) {
+      expect(() => api.extractAmount(value)).not.toThrow();
+      expect(api.extractAmount(value)).toBeNull();
+      expect(() => api.detectCurrency(value)).not.toThrow();
+      expect(() => api.hasCurrencySymbol(value)).not.toThrow();
+      expect(api.hasCurrencySymbol(value)).toBe(false);
+      expect(api.detectCurrency(value)).toBe('USD');
+    }
+  });
+
+  it('CURRENCY_PATTERNS is defined once and never read', () => {
+    const uses = contentSource().split('CURRENCY_PATTERNS').length - 1;
+    expect(uses).toBe(1);
+  });
+});
+
+describe('selection handler', () => {
+  it('sends convert for $1,234 and stays quiet for malformed input', async () => {
+    const page = mountContent({ sync: { sourceCurrency: 'USD', targetCurrency: 'EUR' } });
+    page.select('$1,234');
+    expect(() => page.mouseup()).not.toThrow();
+    await page.settle();
+    expect(page.messages).toEqual([{ action: 'convert', amount: 1234, from: 'USD', to: 'EUR' }]);
+
+    page.messages.length = 0;
+    for (const text of ['1,2,3', '1..2', ',50', '1,', '', '$', '€', 'kr', 'The word kr appears in this prose']) {
+      page.select(text);
+      expect(() => page.mouseup()).not.toThrow();
+      await page.settle();
+      expect(page.messages, text).toEqual([]);
+      const tooltip = page.window.document.getElementById('currency-converter-tooltip');
+      if (tooltip) expect(tooltip.style.display).toBe('none');
+    }
+  });
+
+  it('does not open the tooltip for kr or zł inside a word unless Alt is held', async () => {
+    const page = mountContent({ sync: { sourceCurrency: 'USD', targetCurrency: 'EUR' } });
+    page.select('okra costs 50');
+    page.mouseup();
+    await page.settle();
+    expect(page.messages).toEqual([]);
+
+    page.mouseup({ altKey: true });
+    await page.settle();
+    expect(page.messages).toEqual([{ action: 'convert', amount: 50, from: 'USD', to: 'EUR' }]);
+  });
+
+  it('converts 100₹ and 100 kr NOK through the same handler', async () => {
+    const page = mountContent({ sync: { sourceCurrency: 'USD', targetCurrency: 'EUR' } });
+    page.select('100₹');
+    page.mouseup();
+    await page.settle();
+    expect(page.messages.at(-1)).toEqual({ action: 'convert', amount: 100, from: 'INR', to: 'EUR' });
+
+    page.select('100 kr NOK');
+    page.mouseup();
+    await page.settle();
+    expect(page.messages.at(-1)).toEqual({ action: 'convert', amount: 100, from: 'NOK', to: 'EUR' });
+
+    page.select('100zł');
+    page.mouseup();
+    await page.settle();
+    expect(page.messages.at(-1)).toEqual({ action: 'convert', amount: 100, from: 'PLN', to: 'EUR' });
+  });
+});
+
+describe('regex cost', () => {
+  it('parses a 10k-character selection in well under a tenth of a second', () => {
+    const text = `${'word '.repeat(1200)} $1,234.56 ${'tail '.repeat(1200)}`;
+    expect(text.length).toBeGreaterThan(10000);
+    const start = performance.now();
+    const amount = api.extractAmount(text);
+    const currency = api.detectCurrency(text);
+    api.hasCurrencySymbol(text);
+    expect(performance.now() - start).toBeLessThan(100);
+    expect(amount).toBe(1234.56);
+    expect(currency).toBe('USD');
+  });
+
+  it('a 10k digit string is no match and does not hang', () => {
+    const start = performance.now();
+    expect(api.extractAmount('9'.repeat(10000))).toBeNull();
+    expect(performance.now() - start).toBeLessThan(100);
+  });
+});
+
+// These assert the behavior a user needs. They fail on this branch on purpose:
+// the assertions are the bug report, and the suite stays red until the parser changes.
+describe('bugs found while exploring', () => {
+  it('keeps a sentence period from erasing a finished amount', () => {
+    expect(api.extractAmount('$100.')).toBe(100);
+    expect(api.extractAmount('£5.')).toBe(5);
+    expect(api.extractAmount('$1,234.')).toBe(1234);
+    expect(api.extractAmount('$1,234.56.')).toBe(1234.56);
+    expect(api.extractAmount('The price is $100.')).toBe(100);
+    expect(api.extractAmount('€12,50.')).toBe(12.5);
+    expect(api.extractAmount('100 zł.')).toBe(100);
+    expect(api.detectCurrency('100 zł.')).toBe('PLN');
+  });
+
+  it('reads ca. $5 as 5 dollars', () => {
+    expect(parsed('ca. $5')).toMatchObject({ amount: 5, currency: 'USD', triggers: true });
+  });
+
+  it('parses the Indian grouping used with rupees', () => {
+    expect(parsed('₹1,23,456')).toMatchObject({ amount: 123456, currency: 'INR', triggers: true });
+    expect(parsed('1,23,456')).toMatchObject({ amount: 123456, currency: 'USD' });
+  });
+
+  it('rejects malformed grouping even when a second separator is tacked on', () => {
+    expect(api.extractAmount('1,2,3.4')).toBeNull();
+    expect(api.extractAmount('1.2.3,4')).toBeNull();
+  });
+
+  it('does not concatenate two amounts that share one space', () => {
+    expect(api.extractAmount('$100 $200')).toBeNull();
+  });
+
+  it('does not backtrack on a long NBSP run before an ISO code', () => {
+    const text = `1${'\u00A0'.repeat(28)}x USD`;
+    const start = performance.now();
+    api.detectCurrency(text);
+    api.hasCurrencySymbol(text);
+    expect(performance.now() - start).toBeLessThan(100);
+  });
+});
+
+describe('message names in the working tree', () => {
+  it('content.js still sends only convert', () => {
+    const actions = [...contentSource().matchAll(/action:\s*'([^']+)'/g)].map((match) => match[1]);
+    expect(actions).toEqual(['convert']);
+    const background = fs.readFileSync(path.join(ROOT, 'background.js'), 'utf8');
+    expect(background).toContain("request.action === 'convert'");
+  });
+});

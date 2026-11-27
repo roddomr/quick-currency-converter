@@ -1,0 +1,15 @@
+{
+  "name": "quick-currency-converter-qa",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "test:all": "vitest run && playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.58.2",
+    "jsdom": "^27.0.1",
+    "vitest": "^3.2.4"
+  }
+}
