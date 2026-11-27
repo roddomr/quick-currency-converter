@@ -463,10 +463,7 @@ describe('messages and stale convert path', () => {
     expect(response.error).not.toMatch(/background\.js|\n/);
   });
 
-  // Product bug: content.js:357 treats any success as a fresh conversion and never reads `stale`.
-  // Expected behavior is an error the tooltip will not render as a current rate.
-  // it.fails stays green while that assertion fails, and fails the run once the response is safe.
-  it.fails('convert action hides stale:true and returns a normal success', async () => {
+  it('convert returns an error when a refresh of an expired entry fails', async () => {
     const bg = boot();
     bg.localStore['rates:USD'] = {
       rates: TABLE.USD,
@@ -483,12 +480,19 @@ describe('messages and stale convert path', () => {
       from: 'USD',
       to: 'MXN',
     });
+    const ratesResponse = await bg.dispatch({ action: 'getRates', base: 'USD' });
+
     expect(bg.localStore).toEqual(before);
+    expect(response.success).toBe(false);
+    expect(response.result).toBeUndefined();
+    expect(typeof response.error).toBe('string');
+    expect(response.error.length).toBeGreaterThan(0);
+    expect(response.error).not.toMatch(/\n/);
     expect(response).toEqual({
       success: false,
-      error: expect.stringMatching(/out of date|could not|try again/i),
+      error: 'Rates are out of date and could not be refreshed. Try again later.',
     });
-    expect(response.result).toBeUndefined();
-    expect(String(response.error)).not.toMatch(/\n|background\.js/);
+    expect(ratesResponse).toEqual({ success: true, rates: TABLE.USD, stale: true });
+    expect(bg.localStore).toEqual(before);
   });
 });

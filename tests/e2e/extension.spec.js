@@ -321,4 +321,42 @@ test.describe.serial('extension popup', () => {
       (await worker.evaluate(async () => chrome.storage.local.get('rates:USD')))['rates:USD'].fetchedAt,
     );
   });
+
+  test('convert reports a stale refresh as an error and leaves storage unchanged', async () => {
+    const page = await openPopup();
+    await expect(page.locator('#resultAmount')).toHaveText('350.00');
+    const worker = await waitForServiceWorker(context);
+    const agedAt = Date.now() - 31 * 60 * 1000;
+    await worker.evaluate(async (fetchedAt) => {
+      const stored = await chrome.storage.local.get('rates:USD');
+      stored['rates:USD'].fetchedAt = fetchedAt;
+      await chrome.storage.local.set({ 'rates:USD': stored['rates:USD'] });
+    }, agedAt);
+
+    behavior = 'fail';
+    hits.length = 0;
+    const response = await page.evaluate(() => new Promise((resolve) => {
+      chrome.runtime.sendMessage({
+        action: 'convert',
+        amount: 100,
+        from: 'USD',
+        to: 'MXN',
+      }, resolve);
+    }));
+    const rates = await page.evaluate(() => new Promise((resolve) => {
+      chrome.runtime.sendMessage({ action: 'getRates', base: 'USD' }, resolve);
+    }));
+    const after = await worker.evaluate(async () => chrome.storage.local.get('rates:USD'));
+
+    expect(response).toEqual({
+      success: false,
+      error: 'Rates are out of date and could not be refreshed. Try again later.',
+    });
+    expect(response.result).toBeUndefined();
+    expect(rates.success).toBe(true);
+    expect(rates.stale).toBe(true);
+    expect(rates.rates.MXN).toBe(3.5);
+    expect(after['rates:USD'].fetchedAt).toBe(agedAt);
+    expect(hits).toEqual([`${API}USD`, `${API}USD`]);
+  });
 });
