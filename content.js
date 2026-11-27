@@ -99,6 +99,19 @@ const SYMBOL_TO_CURRENCY = {
     '$': 'USD'
 };
 
+// Checked longest-first so "R$" is not read as "$".
+const SYMBOLS_LONGEST_FIRST = Object.entries(SYMBOL_TO_CURRENCY)
+    .sort((a, b) => b[0].length - a[0].length);
+
+// A lone separator plus exactly 3 digits is ambiguous. These supported
+// currencies use a comma as the decimal point, so "." + 3 digits is thousands
+// ("1.500 €" = 1500) and "," + 3 digits is a decimal ("1,500 €" = 1.5).
+// UYU, CZK, TRY, IDR, and VND are not in the extension. KWD, BHD, OMR, and
+// JOD (3 decimal places) are not supported either.
+const COMMA_DECIMAL_CURRENCIES = new Set([
+    'EUR', 'BRL', 'ARS', 'CLP', 'COP', 'PLN', 'SEK', 'NOK', 'DKK', 'RUB'
+]);
+
 // Uppercase ISO codes that may override a symbol. ALL and TOP are omitted on
 // purpose, so "$100 for ALL" and "$5 TOP" keep the symbol's currency.
 const SUPPORTED_CURRENCY_CODES = [
@@ -216,8 +229,8 @@ function detectCurrencyUncapped(text) {
     if (/^C\$/i.test(cleanText)) return 'CAD';
     if (/^A\$/i.test(cleanText)) return 'AUD';
 
-    // Check for currency symbols. Longer keys are listed first in the map.
-    for (const [symbol, currency] of Object.entries(SYMBOL_TO_CURRENCY)) {
+    // Longer symbols first, so "R$" wins over "$".
+    for (const [symbol, currency] of SYMBOLS_LONGEST_FIRST) {
         if (matchesCurrencySymbol(cleanText, symbol)) return currency;
     }
 
@@ -233,7 +246,9 @@ function detectCurrencyUncapped(text) {
 }
 
 // Turn a separator string into a plain decimal string, or null when it is malformed.
-function normalizeAmount(cleaned) {
+// currency decides only the ambiguous case: one separator, exactly 3 digits,
+// and a non-zero integer part.
+function normalizeAmount(cleaned, currency) {
     const dots = (cleaned.match(/\./g) || []).length;
     const commas = (cleaned.match(/,/g) || []).length;
 
@@ -262,17 +277,22 @@ function normalizeAmount(cleaned) {
         // A leading comma (",50") is not a number.
         if (head === '') return separator === '.' ? '0.' + tail : null;
         if (!/^\d+$/.test(head)) return null;
-        // A single "." and no "," is the decimal point, even when exactly 3
-        // digits follow it: "1.500" is 1.5 and "12.345" is 12.345. Two or
-        // more dots are thousands grouping, handled below ("1.500.000").
-        // A lone comma followed by exactly 3 digits is still thousands
-        // ("1,500" is 1500, "1,234" is 1234). 1-2 digits after a comma are
-        // the decimal point ("12,50" → 12.5). A comma after 0 is a decimal
-        // even with 3 digits ("0,500" is 0.5). "0.125" is 0.125.
-        if (separator === '.') return head + '.' + tail;
+        // A leading zero stays a decimal for either separator ("0.125", "0,500").
+        // 1-2 digits are a decimal ("12,50", "R$ 1,50"). 4+ digits after a
+        // single dot are a decimal ("12.3456"); 4+ after a comma are not a
+        // number. Exactly 3 digits with a non-zero integer part follows the
+        // currency: comma-decimal uses "." as thousands and "," as the decimal
+        // ("1.500 €" = 1500, "1,500 €" = 1.5). Everyone else does the reverse
+        // ("$1.500" = 1.5, "$1,500" = 1500). Two or more dots are grouping,
+        // handled below ("1.500.000").
+        const commaDecimal = COMMA_DECIMAL_CURRENCIES.has(currency);
         if (/^0+$/.test(head)) return '0.' + tail;
+        if (separator === '.') {
+            if (tail.length === 3 && commaDecimal) return head + tail;
+            return head + '.' + tail;
+        }
+        if (tail.length <= 2 || (tail.length === 3 && commaDecimal)) return head + '.' + tail;
         if (tail.length === 3) return head + tail;
-        if (tail.length <= 2) return head + '.' + tail;
         return null;
     }
 
@@ -310,7 +330,7 @@ function extractAmountUncapped(text) {
         cleaned = cleaned.replace(/(\d) (?=\d{3}(?!\d))/g, '$1');
         if (cleaned.indexOf(' ') !== -1) return null;
 
-        const normalized = normalizeAmount(cleaned);
+        const normalized = normalizeAmount(cleaned, detectCurrencyUncapped(text));
         if (normalized == null) return null;
 
         const value = Number(normalized);
