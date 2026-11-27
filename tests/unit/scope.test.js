@@ -16,8 +16,10 @@ function actions(source) {
   return [...source.matchAll(/action === '([^']+)'/g)].map((match) => match[1]);
 }
 
-const merged = 'origin/main';
-const beforeMerge = 'origin/main^';
+// Pinned to the PR 1 commit and its first parent. origin/main moves, so a
+// later merge would change this diff and these checks would stop describing PR 1.
+const merged = '05e12bd514f6b7b590797a1649c52ba51156bbe6';
+const beforeMerge = '626a45c38cfb175bba43a3969dd2426052f58647';
 
 describe('AC13 AC14 AC15 scope of the merged cache', () => {
   const changed = git(['diff', '--name-only', beforeMerge, merged])
