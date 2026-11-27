@@ -35,14 +35,15 @@ function parsed(text) {
 }
 
 const matches = [
-  // AC1. A lone separator plus exactly 3 digits is a thousands separator.
+  // AC1. A lone comma plus exactly 3 digits is a thousands separator.
+  // A single dot is a decimal even when 3 digits follow it. Two or more dots group.
   ['$1,234', 1234, 'USD', true],
   ['MX$1,070', 1070, 'MXN', true],
   ['MX$ 1,070', 1070, 'MXN', true],
   ['1,234,567', 1234567, 'USD', false],
   ['1.234.567', 1234567, 'USD', false],
   ['12,500', 12500, 'USD', false],
-  ['12.500', 12500, 'USD', false],
+  ['12.500', 12.5, 'USD', false],
   ['¥ 1,000', 1000, 'JPY', true],
   // AC2. A lone separator plus 1-2 digits is the decimal.
   ['12,50', 12.5, 'USD', false],
@@ -65,11 +66,11 @@ const matches = [
   ['1 234 567', 1234567, 'USD', false],
   ['1\u00A0234\u00A0567,89', 1234567.89, 'USD', false],
   ['1\u202F234\u202F567', 1234567, 'USD', false],
-  // AC6. A lone 1.234 is 1234.
-  ['1.234', 1234, 'USD', false],
+  // A single dot is a decimal. A single comma with 3 digits stays thousands.
+  ['1.234', 1.234, 'USD', false],
   ['1,234', 1234, 'USD', false],
-  ['$1.234', 1234, 'USD', true],
-  ['1.234 €', 1234, 'EUR', true],
+  ['$1.234', 1.234, 'USD', true],
+  ['1.234 €', 1.234, 'EUR', true],
   // AC7. New symbols work before and after the number.
   ['₹100', 100, 'INR', true],
   ['100₹', 100, 'INR', true],
@@ -157,8 +158,8 @@ const matches = [
   ['$0.125', 0.125, 'USD', true],
   ['$0.500', 0.5, 'USD', true],
   ['0,001', 0.001, 'USD', false],
-  ['$1.500', 1500, 'USD', true],
-  ['$100.000', 100000, 'USD', true],
+  ['$1.500', 1.5, 'USD', true],
+  ['$100.000', 100, 'USD', true],
   // A repeated space collapses to one thousands-separator space.
   ['1  234', 1234, 'USD', false],
 ];
@@ -315,8 +316,7 @@ describe('boundaries called out for this review', () => {
     expect(parsed('1.2345')).toMatchObject({ amount: 1.2345, currency: 'USD' });
   });
 
-  it('treats a lone 3-digit fraction as thousands unless the integer part is 0', () => {
-    // Documented decision: $0.125 is a decimal. $1.500 and $100.000 stay thousands.
+  it('reads a single dot as a decimal and keeps a 3-digit comma as thousands', () => {
     expect(parsed('$0.125')).toMatchObject({ amount: 0.125, currency: 'USD', triggers: true });
     expect(parsed('$0.001')).toMatchObject({ amount: 0.001, currency: 'USD' });
     expect(parsed('$0.500')).toMatchObject({ amount: 0.5, currency: 'USD' });
@@ -324,8 +324,9 @@ describe('boundaries called out for this review', () => {
     expect(parsed('0,001').amount).toBe(0.001);
     expect(parsed('0,500').amount).toBe(0.5);
     expect(parsed('$0.50').amount).toBe(0.5);
-    expect(parsed('$1.500')).toMatchObject({ amount: 1500, currency: 'USD' });
-    expect(parsed('$100.000')).toMatchObject({ amount: 100000, currency: 'USD' });
+    expect(parsed('$1.500')).toMatchObject({ amount: 1.5, currency: 'USD' });
+    expect(parsed('$100.000')).toMatchObject({ amount: 100, currency: 'USD' });
+    expect(parsed('1,500')).toMatchObject({ amount: 1500, currency: 'USD' });
   });
 
   it('does not return Infinity, and a string past 300 characters is no match', () => {
@@ -638,6 +639,42 @@ describe('leading decimals and ellipses', () => {
     // "..5" is not between digits; the dot that a digit follows is kept, so it is 0.5.
     expect(parsed('. 50')).toMatchObject({ amount: 50, currency: 'USD', triggers: false });
     expect(parsed('..5')).toMatchObject({ amount: 0.5, currency: 'USD', triggers: false });
+  });
+});
+
+describe('a single dot is a decimal', () => {
+  const rows = [
+    ['$1.500', 1.5, 'USD', true],
+    ['$12.500', 12.5, 'USD', true],
+    ['1.234', 1.234, 'USD', false],
+    ['$100.000', 100, 'USD', true],
+    ['1.500.000', 1500000, 'USD', false],
+    ['1.234.567,89', 1234567.89, 'USD', false],
+    ['1,500', 1500, 'USD', false],
+    ['1,500.25', 1500.25, 'USD', false],
+    ['1.500,25', 1500.25, 'USD', false],
+    ['.50', 0.5, 'USD', false],
+    ['$5...', 5, 'USD', true],
+    ['$0.125', 0.125, 'USD', true],
+    ['1,00,000', 100000, 'USD', false],
+  ];
+
+  it.each(titled(rows))('$label → $amount $currency (trigger $triggers)', ({ text, amount, currency, triggers }) => {
+    expect(parsed(text)).toMatchObject({ threw: null, amount, currency, triggers });
+    expect(Number.isFinite(amount)).toBe(true);
+  });
+
+  it('rejects 1..5', () => {
+    expect(api.extractAmount('1..5')).toBeNull();
+    expect(() => api.extractAmount('1..5')).not.toThrow();
+  });
+
+  it('gives no match when the selection is longer than 300 characters', () => {
+    const text = `${'x'.repeat(295)}$1.500`;
+    expect(text.length).toBe(301);
+    expect(api.extractAmount(text)).toBeNull();
+    expect(api.detectCurrency(text)).toBe('USD');
+    expect(api.hasCurrencySymbol(text)).toBe(false);
   });
 });
 

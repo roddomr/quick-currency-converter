@@ -8,6 +8,10 @@ const main = loadContentSource(execFileSync('git', ['show', 'origin/main:content
   cwd: ROOT,
   encoding: 'utf8',
 }));
+const previous = loadContentSource(execFileSync('git', ['show', '2de419c:content.js'], {
+  cwd: ROOT,
+  encoding: 'utf8',
+}));
 
 function signature(api, text) {
   let amount;
@@ -108,20 +112,20 @@ const rows = [
   ['Page 12  345', 'same', '12345|USD|0'],
   ['＄100', 'same', '100|USD|0'],
 
-  // AC1 / AC6. Three digits after one separator are thousands, not a decimal.
+  // A lone comma with 3 digits is thousands. A single dot is a decimal and matches main.
   ['$1,234', 'intended', '1234|USD|1'],
   ['MX$1,070', 'intended', '1070|MXN|1'],
   ['¥ 1,000', 'intended', '1000|JPY|1'],
-  ['1.234', 'intended', '1234|USD|0'],
-  ['$1.234', 'intended', '1234|USD|1'],
+  ['1.234', 'same', '1.234|USD|0'],
+  ['$1.234', 'same', '1.234|USD|1'],
   ['1,234', 'intended', '1234|USD|0'],
   ['12,500', 'intended', '12500|USD|0'],
-  ['12.500', 'intended', '12500|USD|0'],
-  ['$12.500', 'intended', '12500|USD|1'],
+  ['12.500', 'same', '12.5|USD|0'],
+  ['$12.500', 'same', '12.5|USD|1'],
   ['$0.125', 'same', '0.125|USD|1'],
   ['$0.500', 'same', '0.5|USD|1'],
-  ['$1.500', 'intended', '1500|USD|1'],
-  ['$100.000', 'intended', '100000|USD|1'],
+  ['$1.500', 'same', '1.5|USD|1'],
+  ['$100.000', 'same', '100|USD|1'],
   ['1,2345', 'intended', 'null|USD|0'],
   ['1.2345', 'same', '1.2345|USD|0'],
 
@@ -306,5 +310,78 @@ describe('differential versus origin/main content.js', () => {
     expect(signature(pr, null)).toBe('null|USD|0');
     expect(signature(main, undefined)).toBe('throw:TypeError');
     expect(signature(pr, undefined)).toBe('null|USD|0');
+  });
+});
+
+// previous is the signature on 2de419c, before a single dot became a decimal.
+const sincePrevious = [
+  ['$1.500', '1.5|USD|1', '1500|USD|1'],
+  ['$12.500', '12.5|USD|1', '12500|USD|1'],
+  ['1.234', '1.234|USD|0', '1234|USD|0'],
+  ['$1.234', '1.234|USD|1', '1234|USD|1'],
+  ['1.234 €', '1.234|EUR|1', '1234|EUR|1'],
+  ['$100.000', '100|USD|1', '100000|USD|1'],
+  ['12.500', '12.5|USD|0', '12500|USD|0'],
+  ['1.500', '1.5|USD|0', '1500|USD|0'],
+  ['100.000', '100|USD|0', '100000|USD|0'],
+  ['12.345', '12.345|USD|0', '12345|USD|0'],
+  ['MX$1.500', '1.5|MXN|1', '1500|MXN|1'],
+  ['€1.500', '1.5|EUR|1', '1500|EUR|1'],
+  ['1.000', '1|USD|0', '1000|USD|0'],
+  ['$1.000', '1|USD|1', '1000|USD|1'],
+  ['1.500.000', '1500000|USD|0', '1500000|USD|0'],
+  ['1.234.567,89', '1234567.89|USD|0', '1234567.89|USD|0'],
+  ['1,500', '1500|USD|0', '1500|USD|0'],
+  ['1,500.25', '1500.25|USD|0', '1500.25|USD|0'],
+  ['1.500,25', '1500.25|USD|0', '1500.25|USD|0'],
+  ['.50', '0.5|USD|0', '0.5|USD|0'],
+  ['$5...', '5|USD|1', '5|USD|1'],
+  ['$0.125', '0.125|USD|1', '0.125|USD|1'],
+  ['1,00,000', '100000|USD|0', '100000|USD|0'],
+  ['1..5', 'null|USD|0', 'null|USD|0'],
+  ['1,234', '1234|USD|0', '1234|USD|0'],
+  ['12,500', '12500|USD|0', '12500|USD|0'],
+];
+
+describe('differential versus 2de419c', () => {
+  const cases = sincePrevious.map(([text, now, before]) => ({
+    label: JSON.stringify(text).replaceAll('$', '＄'),
+    text,
+    now,
+    before,
+    changed: now !== before,
+  }));
+
+  it.each(cases)('$label is $now', ({ text, now, before }) => {
+    expect(signature(pr, text), JSON.stringify(text)).toBe(now);
+    expect(signature(previous, text), `2de419c for ${JSON.stringify(text)}`).toBe(before);
+    if (now === before) {
+      expect(signature(pr, text)).toBe(signature(previous, text));
+    } else {
+      expect(signature(main, text), `main for ${JSON.stringify(text)}`).toBe(now);
+    }
+  });
+
+  it('lists every catalog input whose result changed since 2de419c', () => {
+    const changed = sincePrevious
+      .filter(([text]) => signature(previous, text) !== signature(pr, text))
+      .map(([text, now, before]) => ({ input: text, previous: before, now }));
+    expect(changed.map((row) => row.input)).toEqual([
+      '$1.500',
+      '$12.500',
+      '1.234',
+      '$1.234',
+      '1.234 €',
+      '$100.000',
+      '12.500',
+      '1.500',
+      '100.000',
+      '12.345',
+      'MX$1.500',
+      '€1.500',
+      '1.000',
+      '$1.000',
+    ]);
+    expect(changed.every((row) => row.previous !== row.now)).toBe(true);
   });
 });
