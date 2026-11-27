@@ -1,0 +1,338 @@
+import { describe, expect, it } from 'vitest';
+import { API_PREFIX, THIRTY_MIN_MS, bootBackground, okRates } from '../helpers/load-background.js';
+import { formatMoney, loadPopup, resultText } from '../helpers/load-popup.js';
+
+const RATES = { USD: 1, EUR: 0.92, GBP: 0.79, JPY: 149.25, MXN: 3.5, CAD: 1.36, AUD: 1.53 };
+const EUR_RATES = { USD: 1.087, EUR: 1, GBP: 0.86, JPY: 162.2, MXN: 3.81, CAD: 1.48, AUD: 1.66 };
+const SYNC = { sourceCurrency: 'USD', targetCurrency: 'MXN', theme: 'dark' };
+
+function successReply() {
+  return { success: true, rates: RATES, stale: false };
+}
+
+async function open(handleMessage, syncSeed = SYNC) {
+  return loadPopup({ handleMessage, syncSeed });
+}
+
+function view(popup) {
+  return resultText(popup.document);
+}
+
+describe('AC10 a getRates failure is a readable result-area error', () => {
+  const cases = [
+    {
+      name: 'runtime.lastError',
+      reply: {
+        __lastError: {
+          message: 'Could not establish connection. Receiving end does not exist.\n    at popup.js:144:15',
+        },
+        response: undefined,
+      },
+      expected: 'Could not load exchange rates. Try again.',
+    },
+    {
+      name: 'missing response',
+      reply: undefined,
+      expected: 'Could not load exchange rates. Try again.',
+    },
+    {
+      name: 'offline / non-2xx message',
+      reply: { success: false, error: 'Could not load exchange rates. Check your connection and try again.' },
+      expected: 'Could not load exchange rates. Check your connection and try again.',
+    },
+    {
+      name: 'bad payload',
+      reply: { success: true, rates: null },
+      expected: 'Could not load exchange rates. Check your connection and try again.',
+    },
+    {
+      name: 'stack trace',
+      reply: {
+        success: false,
+        error: 'TypeError: Failed to fetch\n    at requestRates (background.js:61:11)\n    at async fetchRates (background.js:90:13)',
+      },
+      expected: 'Could not load exchange rates. Check your connection and try again.',
+    },
+    {
+      name: 'stale payload',
+      reply: { success: true, stale: true, rates: { ...RATES, MXN: 12345.67 } },
+      expected: 'Exchange rates are out of date and could not be refreshed. Try again.',
+    },
+  ];
+
+  it.each(cases)('$name replaces the result and hides the placeholder', async ({ reply, expected }) => {
+    const popup = await open(() => reply);
+    const shown = view(popup);
+    expect(shown.hasError).toBe(true);
+    expect(shown.amount).toBe(expected);
+    expect(shown.amount.trim().length).toBeGreaterThan(0);
+    expect(shown.currency).toBe('');
+    expect(shown.rate).toBe('');
+    expect(shown.updated).toBe('Rates unavailable');
+    expect(shown.gridEmpty).toBe(true);
+    expect(shown.amount).not.toBe('0.00');
+    expect(shown.amount).not.toBe('--');
+    expect(shown.amount).not.toBe('1,234,567.00');
+    expect(shown.amount).not.toMatch(/background\.js|popup\.js|TypeError|at /);
+    expect(shown.rate).not.toContain('17.15');
+  });
+
+  it('shows a short single-line error and replaces a long one', async () => {
+    const short = await open(() => ({ success: false, error: `  ${'retry now. '.repeat(10).trim()}  ` }));
+    expect(view(short).amount).toBe('retry now. '.repeat(10).trim());
+    expect(view(short).amount.length).toBeLessThanOrEqual(180);
+
+    const exact = 'x'.repeat(180);
+    const atLimit = await open(() => ({ success: false, error: exact }));
+    expect(view(atLimit).amount).toBe(exact);
+
+    const tooLong = await open(() => ({ success: false, error: 'x'.repeat(181) }));
+    expect(view(tooLong).amount).toBe('Could not load exchange rates. Check your connection and try again.');
+  });
+});
+
+describe('AC11 the error clears on the next success and the popup stays usable', () => {
+  it('keeps the error while editing, then clears it and converts again', async () => {
+    const replies = [
+      { success: false, error: 'Could not load exchange rates. Check your connection and try again.' },
+      successReply(),
+    ];
+    const popup = await open(() => replies.shift());
+    const amount = popup.document.getElementById('amount');
+    amount.value = '5';
+    amount.dispatchEvent(new popup.window.Event('input'));
+
+    let shown = view(popup);
+    expect(shown.hasError).toBe(true);
+    expect(shown.amount).toMatch(/Check your connection/);
+    expect(shown.amount).not.toBe(formatMoney(17.5));
+
+    popup.document.getElementById('fromCurrency').value = 'EUR';
+    popup.document.getElementById('fromCurrency').dispatchEvent(new popup.window.Event('change'));
+    await popup.settle();
+
+    shown = view(popup);
+    expect(shown.hasError).toBe(false);
+    expect(shown.amount).toBe(formatMoney(5 * RATES.MXN));
+    expect(shown.currency).toBe('MXN');
+    expect(shown.rate).toBe('1 EUR = 3.5000 MXN');
+    expect(shown.updated).toMatch(/^Last updated: /);
+    expect(shown.gridEmpty).toBe(false);
+
+    amount.value = '8';
+    amount.dispatchEvent(new popup.window.Event('input'));
+    expect(view(popup).amount).toBe(formatMoney(8 * RATES.MXN));
+    expect(view(popup).hasError).toBe(false);
+  });
+
+  it('clears a stale error when refresh succeeds', async () => {
+    const replies = [
+      { success: true, stale: true, rates: { ...RATES, MXN: 99 } },
+      successReply(),
+    ];
+    const popup = await open(() => replies.shift());
+    expect(view(popup).amount).toMatch(/out of date/);
+    expect(view(popup).amount).not.toBe(formatMoney(9900));
+
+    popup.document.getElementById('refreshRates').click();
+    await popup.settle();
+    const shown = view(popup);
+    expect(shown.hasError).toBe(false);
+    expect(shown.amount).toBe(formatMoney(350));
+    expect(shown.currency).toBe('MXN');
+    expect(shown.updated).toMatch(/✓$/);
+  });
+});
+
+describe('AC12 popup math for valid inputs is unchanged', () => {
+  it('formats amount × rate the same way the popup always has', async () => {
+    const popup = await open(() => successReply());
+    const shown = view(popup);
+    expect(shown.amount).toBe(formatMoney(100 * 3.5));
+    expect(shown.amount).toBe('350.00');
+    expect(shown.currency).toBe('MXN');
+    expect(shown.rate).toBe('1 USD = 3.5000 MXN');
+
+    const amount = popup.document.getElementById('amount');
+    for (const value of ['1', '12', '12.5', '0', '200', '100']) {
+      amount.value = value;
+      amount.dispatchEvent(new popup.window.Event('input'));
+      const numeric = Number.parseFloat(value) || 0;
+      expect(view(popup).amount).toBe(formatMoney(numeric * RATES.MXN));
+      expect(view(popup).hasError).toBe(false);
+    }
+
+    popup.document.getElementById('toCurrency').value = 'USD';
+    popup.document.getElementById('toCurrency').dispatchEvent(new popup.window.Event('change'));
+    expect(view(popup).amount).toBe('100.00');
+    expect(view(popup).currency).toBe('USD');
+    expect(view(popup).rate).toBe('Same currency');
+  });
+});
+
+describe('AC9 popup settings stay on storage.sync', () => {
+  it('saves settings through sync and does not touch storage.local', async () => {
+    const popup = await open(() => successReply());
+    expect(popup.syncStore).toEqual(SYNC);
+    popup.document.getElementById('defaultSource').value = 'EUR';
+    popup.document.getElementById('defaultTarget').value = 'GBP';
+    popup.document.getElementById('saveSettings').click();
+    expect(popup.syncStore).toEqual({
+      sourceCurrency: 'EUR',
+      targetCurrency: 'GBP',
+      theme: 'dark',
+    });
+    expect(popup.messages.every((message) => message.action === 'getRates')).toBe(true);
+  });
+});
+
+describe('popup wired to the background cache', () => {
+  async function bootIntegrated(options = {}) {
+    const bg = bootBackground({
+      local: options.local,
+      sync: SYNC,
+      now: options.now,
+    });
+    bg.network.setHandler(options.handler || (async (url) => {
+      const code = url.slice(API_PREFIX.length);
+      if (code === 'EUR') return okRates(EUR_RATES);
+      if (code === 'USD') return okRates(RATES);
+      return okRates(RATES);
+    }));
+    const popup = await loadPopup({
+      storage: bg.chrome.storage,
+      handleMessage: (message) => bg.dispatch(message),
+    });
+    return { bg, popup };
+  }
+
+  it('shows the background rate, then a readable error, then a fresh result', async () => {
+    const { bg, popup } = await bootIntegrated();
+    expect(view(popup).amount).toBe('350.00');
+    expect(bg.network.calls.map((call) => call.url)).toEqual([`${API_PREFIX}USD`]);
+    expect(bg.syncStore).toEqual(SYNC);
+    expect(bg.localStore.theme).toBeUndefined();
+
+    bg.clock.advance(THIRTY_MIN_MS);
+    bg.network.setHandler(async () => {
+      throw new TypeError('Failed to fetch');
+    });
+    popup.document.getElementById('fromCurrency').value = 'EUR';
+    popup.document.getElementById('fromCurrency').dispatchEvent(new popup.window.Event('change'));
+    await popup.settle();
+
+    expect(view(popup).hasError).toBe(true);
+    expect(view(popup).amount).toMatch(/Check your connection|out of date|Try again/);
+    expect(view(popup).amount).not.toMatch(/^\d/);
+    expect(view(popup).rate).toBe('');
+    expect(bg.localStore['rates:USD'].rates).toEqual(RATES);
+
+    bg.network.setHandler(async (url) => okRates(url.endsWith('/EUR') ? EUR_RATES : RATES));
+    popup.document.getElementById('refreshRates').click();
+    await popup.settle();
+    expect(view(popup).hasError).toBe(false);
+    expect(view(popup).amount).toBe(formatMoney(100 * EUR_RATES.MXN));
+    expect(view(popup).currency).toBe('MXN');
+  });
+
+  it('shows the out-of-date error instead of an expired cached rate', async () => {
+    const now = Date.UTC(2026, 0, 1, 12, 0, 0);
+    const { bg, popup } = await bootIntegrated({
+      now,
+      local: {
+        'rates:USD': {
+          rates: { ...RATES, MXN: 99 },
+          fetchedAt: now - THIRTY_MIN_MS,
+        },
+      },
+      handler: async () => {
+        throw new TypeError('Failed to fetch');
+      },
+    });
+
+    expect(view(popup).hasError).toBe(true);
+    expect(view(popup).amount).toBe('Exchange rates are out of date and could not be refreshed. Try again.');
+    expect(view(popup).amount).not.toBe(formatMoney(9900));
+    expect(bg.localStore['rates:USD']).toEqual({
+      rates: { ...RATES, MXN: 99 },
+      fetchedAt: now - THIRTY_MIN_MS,
+    });
+    expect(bg.syncStore).toEqual(SYNC);
+  });
+
+  it('switches bases independently and accepts a padded code', async () => {
+    const { bg, popup } = await bootIntegrated();
+    expect(bg.network.calls).toHaveLength(1);
+
+    const from = popup.document.getElementById('fromCurrency');
+    from.value = 'EUR';
+    from.dispatchEvent(new popup.window.Event('change'));
+    await popup.settle();
+    expect(view(popup).amount).toBe(formatMoney(100 * EUR_RATES.MXN));
+    expect(bg.network.calls.map((call) => call.url)).toEqual([
+      `${API_PREFIX}USD`,
+      `${API_PREFIX}EUR`,
+    ]);
+
+    from.value = 'USD';
+    from.dispatchEvent(new popup.window.Event('change'));
+    await popup.settle();
+    expect(view(popup).amount).toBe('350.00');
+    expect(bg.network.calls).toHaveLength(2);
+
+    const option = popup.document.createElement('option');
+    option.value = ' eur ';
+    option.textContent = 'padded';
+    from.appendChild(option);
+    from.value = ' eur ';
+    from.dispatchEvent(new popup.window.Event('change'));
+    await popup.settle();
+    expect(view(popup).hasError).toBe(false);
+    expect(view(popup).amount).toBe(formatMoney(100 * EUR_RATES.MXN));
+    expect(bg.network.calls).toHaveLength(2);
+    expect(bg.localStore['rates: eur ']).toBeUndefined();
+    expect(bg.localStore['rates:EUR']).toBeTruthy();
+  });
+
+  it('a new worker serves the popup from storage without a fetch', async () => {
+    const first = await bootIntegrated();
+    expect(view(first.popup).amount).toBe('350.00');
+    const savedLocal = structuredClone(first.bg.localStore);
+    const savedSync = structuredClone(first.bg.syncStore);
+
+    const restarted = bootBackground({
+      local: savedLocal,
+      sync: savedSync,
+      now: first.bg.clock.now + 60_000,
+    });
+    restarted.network.setHandler(async () => {
+      throw new Error('should not fetch inside TTL');
+    });
+    const popup = await loadPopup({
+      storage: restarted.chrome.storage,
+      handleMessage: (message) => restarted.dispatch(message),
+    });
+
+    expect(restarted.network.calls).toHaveLength(0);
+    expect(view(popup).hasError).toBe(false);
+    expect(view(popup).amount).toBe('350.00');
+    expect(view(popup).currency).toBe('MXN');
+  });
+
+  it('rejects an invalid base without fetching', async () => {
+    const { bg, popup } = await bootIntegrated();
+    const from = popup.document.getElementById('fromCurrency');
+    const option = popup.document.createElement('option');
+    option.value = 'US';
+    option.textContent = 'bad';
+    from.appendChild(option);
+    from.value = 'US';
+    from.dispatchEvent(new popup.window.Event('change'));
+    await popup.settle();
+
+    expect(view(popup).hasError).toBe(true);
+    expect(view(popup).amount).toBe('Enter a valid 3-letter currency code.');
+    expect(bg.network.calls.map((call) => call.url)).toEqual([`${API_PREFIX}USD`]);
+    expect(bg.localStore['rates:US']).toBeUndefined();
+  });
+});

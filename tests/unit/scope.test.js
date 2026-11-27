@@ -1,0 +1,82 @@
+import { execFileSync } from 'child_process';
+import fs from 'fs';
+import path from 'path';
+import { describe, expect, it } from 'vitest';
+import { ROOT } from '../helpers/load-background.js';
+
+function git(args) {
+  return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' });
+}
+
+function gitBuffer(args) {
+  return execFileSync('git', args, { cwd: ROOT });
+}
+
+function actions(source) {
+  return [...source.matchAll(/action === '([^']+)'/g)].map((match) => match[1]);
+}
+
+describe('AC13 AC14 AC15 scope of the feature diff', () => {
+  const featureRef = 'fix/persistent-rate-cache';
+  const changed = git(['diff', '--name-only', 'main', featureRef])
+    .trim()
+    .split('\n')
+    .filter(Boolean)
+    .sort();
+
+  it('limits the feature diff to background.js, popup.js, and popup.css', () => {
+    expect(changed).toEqual(['background.js', 'popup.css', 'popup.js']);
+  });
+
+  it('leaves parsing, icons, docs, popup markup, and the manifest byte-for-byte', () => {
+    const unchanged = [
+      'content.js',
+      'content.css',
+      'popup.html',
+      'manifest.json',
+      'README.md',
+      'index.html',
+      'demo.html',
+    ];
+    for (const file of unchanged) {
+      expect(fs.readFileSync(path.join(ROOT, file))).toEqual(gitBuffer(['show', `main:${file}`]));
+    }
+    for (const icon of fs.readdirSync(path.join(ROOT, 'icons'))) {
+      expect(fs.readFileSync(path.join(ROOT, 'icons', icon))).toEqual(
+        gitBuffer(['show', `main:icons/${icon}`]),
+      );
+    }
+  });
+
+  it('keeps message names and removes the cache globals', () => {
+    const feature = git(['show', `${featureRef}:background.js`]);
+    const main = git(['show', 'main:background.js']);
+    expect(actions(feature)).toEqual(actions(main));
+    expect(actions(feature)).toEqual(['convert', 'getSymbols', 'getRates', 'forceRefresh']);
+    expect(feature).not.toMatch(/\bratesCache\b|\blastFetchTime\b/);
+    expect(main).toMatch(/\bratesCache\b/);
+    expect(main).toMatch(/\blastFetchTime\b/);
+  });
+
+  it('adds no runtime dependency, API key, or manifest change', () => {
+    expect(() => execFileSync('git', ['cat-file', '-e', `${featureRef}:package.json`], {
+      cwd: ROOT,
+      stdio: 'pipe',
+    })).toThrow();
+    const manifest = fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8');
+    const background = fs.readFileSync(path.join(ROOT, 'background.js'), 'utf8');
+    const popup = fs.readFileSync(path.join(ROOT, 'popup.js'), 'utf8');
+    for (const source of [manifest, background, popup]) {
+      expect(source).not.toMatch(/api[_-]?key/i);
+      expect(source).not.toMatch(/access_token|client_secret|authorization:\s*bearer/i);
+    }
+    expect(background).toContain('https://api.exchangerate-api.com/v4/latest/');
+    expect(background).toContain('chrome.storage.local');
+    expect(background).not.toMatch(/storage\.sync/);
+    expect(popup).toContain("action: 'getRates'");
+    expect(popup).toContain("action: 'forceRefresh'");
+    expect(popup).toContain('chrome.storage.sync');
+    expect(popup).not.toContain('chrome.storage.local');
+    expect(manifest).not.toMatch(/"type"\s*:\s*"module"/);
+  });
+});
