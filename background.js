@@ -103,9 +103,13 @@ async function fetchRates(baseCurrency, options = {}) {
   return { rates, stale: false };
 }
 
-// Convert currency
+// Convert currency. A stale cache is not a current rate: the tooltip treats
+// any success as fresh, so the convert path returns an error instead.
 async function convertCurrency(amount, fromCurrency, toCurrency) {
-  const { rates } = await fetchRates(fromCurrency);
+  const { rates, stale } = await fetchRates(fromCurrency);
+  if (stale) {
+    throw new Error('Rates are out of date and could not be refreshed. Try again later.');
+  }
   if (!rates[toCurrency]) throw new Error(`Currency ${toCurrency} not found`);
 
   return amount * rates[toCurrency];
