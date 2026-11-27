@@ -66,11 +66,12 @@ const matches = [
   ['1 234 567', 1234567, 'USD', false],
   ['1\u00A0234\u00A0567,89', 1234567.89, 'USD', false],
   ['1\u202F234\u202F567', 1234567, 'USD', false],
-  // A single dot is a decimal. A single comma with 3 digits stays thousands.
+  // A single dot is a decimal, except a comma-decimal currency with exactly 3 digits.
+  // A single comma with 3 digits stays thousands for every other currency.
   ['1.234', 1.234, 'USD', false],
   ['1,234', 1234, 'USD', false],
   ['$1.234', 1.234, 'USD', true],
-  ['1.234 €', 1.234, 'EUR', true],
+  ['1.234 €', 1234, 'EUR', true],
   // AC7. New symbols work before and after the number.
   ['₹100', 100, 'INR', true],
   ['100₹', 100, 'INR', true],
@@ -671,6 +672,94 @@ describe('a single dot is a decimal', () => {
 
   it('gives no match when the selection is longer than 300 characters', () => {
     const text = `${'x'.repeat(295)}$1.500`;
+    expect(text.length).toBe(301);
+    expect(api.extractAmount(text)).toBeNull();
+    expect(api.detectCurrency(text)).toBe('USD');
+    expect(api.hasCurrencySymbol(text)).toBe(false);
+  });
+});
+
+describe('a 3-digit separator follows the detected currency', () => {
+  const rows = [
+    ['1.500 €', 1500, 'EUR', true],
+    ['€1.500', 1500, 'EUR', true],
+    ['1,500 €', 1.5, 'EUR', true],
+    ['R$ 1.500', 1500, 'BRL', true],
+    ['R$1,500', 1.5, 'BRL', true],
+    ['EUR 1.500', 1500, 'EUR', true],
+    ['1.500 BRL', 1500, 'BRL', true],
+    ['ARS 1.500', 1500, 'ARS', true],
+    ['1.500 ARS', 1500, 'ARS', true],
+    ['CLP 1.500', 1500, 'CLP', true],
+    ['1.500 CLP', 1500, 'CLP', true],
+    ['COP 1.500', 1500, 'COP', true],
+    ['1.500 COP', 1500, 'COP', true],
+    ['PLN 1.500', 1500, 'PLN', true],
+    ['1.500 PLN', 1500, 'PLN', true],
+    ['SEK 1.500', 1500, 'SEK', true],
+    ['1.500 SEK', 1500, 'SEK', true],
+    ['NOK 1.500', 1500, 'NOK', true],
+    ['1.500 NOK', 1500, 'NOK', true],
+    ['DKK 1.500', 1500, 'DKK', true],
+    ['1.500 DKK', 1500, 'DKK', true],
+    ['RUB 1.500', 1500, 'RUB', true],
+    ['1.500 RUB', 1500, 'RUB', true],
+    ['$1.500', 1.5, 'USD', true],
+    ['$1,500', 1500, 'USD', true],
+    ['MX$1.500', 1.5, 'MXN', true],
+    ['US$1.500', 1.5, 'USD', true],
+    ['USD 1.500', 1.5, 'USD', true],
+    ['£1.500', 1.5, 'GBP', true],
+    ['¥1.500', 1.5, 'JPY', true],
+    ['C$1.500', 1.5, 'CAD', true],
+    ['A$1.500', 1.5, 'AUD', true],
+    ['0.500 €', 0.5, 'EUR', true],
+    ['0,500 €', 0.5, 'EUR', true],
+    ['1.500,25 €', 1500.25, 'EUR', true],
+    ['1,500.25 €', 1500.25, 'EUR', true],
+    ['1.500.000 €', 1500000, 'EUR', true],
+    ['€1.50', 1.5, 'EUR', true],
+    ['€1,50', 1.5, 'EUR', true],
+    ['€1.5', 1.5, 'EUR', true],
+    ['€.50', 0.5, 'EUR', true],
+    ['1.500 zł', 1500, 'PLN', true],
+    ['1,500 zł', 1.5, 'PLN', true],
+    ['1.500 kr', 1500, 'SEK', true],
+    ['1,500 kr', 1.5, 'SEK', true],
+    ['1.500 ₽', 1500, 'RUB', true],
+    ['1,500 ₽', 1.5, 'RUB', true],
+    ['₹1,23,456', 123456, 'INR', true],
+    ['₹1,00,000', 100000, 'INR', true],
+    ['₹1,500', 1500, 'INR', true],
+    ['₹1.500', 1.5, 'INR', true],
+  ];
+
+  it.each(titled(rows))('$label → $amount $currency (trigger $triggers)', ({ text, amount, currency, triggers }) => {
+    expect(parsed(text)).toMatchObject({ threw: null, amount, currency, triggers });
+  });
+
+  it('matches R$ before $ when the symbol is not at the start', () => {
+    expect(parsed('see R$1.500')).toMatchObject({ amount: 1500, currency: 'BRL', triggers: true });
+    expect(parsed('see $1.500')).toMatchObject({ amount: 1.5, currency: 'USD', triggers: true });
+    expect(parsed('total MX$1.500')).toMatchObject({ amount: 1.5, currency: 'MXN', triggers: true });
+  });
+
+  it('lets an euro sign win when both $ and € are present', () => {
+    expect(parsed('$1.500 €')).toMatchObject({ amount: 1500, currency: 'EUR', triggers: true });
+    expect(parsed('€1.500 $')).toMatchObject({ amount: 1500, currency: 'EUR', triggers: true });
+    expect(parsed('$1,500 €')).toMatchObject({ amount: 1.5, currency: 'EUR', triggers: true });
+  });
+
+  it('uses the default currency when none is detected', () => {
+    expect(parsed('1.500')).toMatchObject({ amount: 1.5, currency: 'USD', triggers: false });
+    expect(parsed('1,500')).toMatchObject({ amount: 1500, currency: 'USD', triggers: false });
+    // No word boundary, so the code is not detected.
+    expect(parsed('EUR1.500')).toMatchObject({ amount: 1.5, currency: 'USD', triggers: false });
+    expect(parsed('1.500EUR')).toMatchObject({ amount: 1.5, currency: 'USD', triggers: false });
+  });
+
+  it('gives no match when the selection is longer than 300 characters', () => {
+    const text = `${'x'.repeat(295)}€1.500`;
     expect(text.length).toBe(301);
     expect(api.extractAmount(text)).toBeNull();
     expect(api.detectCurrency(text)).toBe('USD');

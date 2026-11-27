@@ -188,6 +188,10 @@ test.describe.serial('content-script parsing in Chrome for Testing', () => {
     await expectConversion('mx', 1070, 'MXN', 'EUR');
   });
 
+  test('MX$1.500 is 1.5 MXN', async () => {
+    await expectConversion('mx-single-dot', 1.5, 'MXN', 'EUR');
+  });
+
   test('$100 MXN follows the ISO code', async () => {
     await expectConversion('mxn-code', 100, 'MXN', 'EUR');
   });
@@ -212,6 +216,8 @@ test.describe.serial('content-script parsing in Chrome for Testing', () => {
     await expectConversion('nbsp', 1234.56, 'EUR', 'USD');
     await expectConversion('nnbsp', 1234.56, 'EUR', 'USD');
     await expectConversion('eur', 12.5, 'EUR', 'USD');
+    await expectConversion('eur-thousands', 1500, 'EUR', 'USD');
+    await expectConversion('eur-comma', 1.5, 'EUR', 'USD');
   });
 
   test('malformed input and a lone kr in prose show no tooltip', async () => {
