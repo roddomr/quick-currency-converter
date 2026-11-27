@@ -1,8 +1,9 @@
+import { execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { describe, expect, it } from 'vitest';
 import { ROOT } from '../helpers/load-background.js';
-import { contentSource, loadContentFile, mountContent } from '../helpers/load-content.js';
+import { contentSource, loadContentFile, loadContentSource, mountContent } from '../helpers/load-content.js';
 
 const api = loadContentFile();
 
@@ -141,6 +142,25 @@ const matches = [
   ['100 ZAR', 100, 'ZAR', true],
   ['100 DKK', 100, 'DKK', true],
   ['100 PLN', 100, 'PLN', true],
+  // Sentence periods are dropped. These match main again.
+  ['$100.', 100, 'USD', true],
+  ['£5.', 5, 'GBP', true],
+  ['$1,234.', 1234, 'USD', true],
+  ['$1,234.56.', 1234.56, 'USD', true],
+  ['The price is $100.', 100, 'USD', true],
+  ['50.', 50, 'USD', false],
+  ['1.', 1, 'USD', false],
+  ['ca. $5', 5, 'USD', true],
+  // Indian grouping, and a leading zero makes the separator a decimal.
+  ['₹1,23,456', 123456, 'INR', true],
+  ['1,23,456', 123456, 'USD', false],
+  ['$0.125', 0.125, 'USD', true],
+  ['$0.500', 0.5, 'USD', true],
+  ['0,001', 0.001, 'USD', false],
+  ['$1.500', 1500, 'USD', true],
+  ['$100.000', 100000, 'USD', true],
+  // A repeated space collapses to one thousands-separator space.
+  ['1  234', 1234, 'USD', false],
 ];
 
 const noMatch = [
@@ -149,10 +169,6 @@ const noMatch = [
   '1.2.3',
   ',50',
   '1,',
-  '.50',
-  '50.',
-  '1.',
-  '.5',
   '12,',
   '',
   '   ',
@@ -164,9 +180,7 @@ const noMatch = [
   '1,2345',
   '1 23',
   '1 2345',
-  '1  234',
   '$100 and $200',
-  '$100  $200',
 ];
 
 describe('amount and currency parsing', () => {
@@ -301,22 +315,26 @@ describe('boundaries called out for this review', () => {
     expect(parsed('1.2345')).toMatchObject({ amount: 1.2345, currency: 'USD' });
   });
 
-  it('collapses a lone 3-digit fraction, including prices below 1', () => {
-    // Same rule as 1.234 = 1234. These inputs show what that does to real prices.
-    expect(parsed('$0.125')).toMatchObject({ amount: 125, currency: 'USD', triggers: true });
-    expect(parsed('$0.001')).toMatchObject({ amount: 1, currency: 'USD' });
-    expect(parsed('$0.500')).toMatchObject({ amount: 500, currency: 'USD' });
-    expect(parsed('$0.999')).toMatchObject({ amount: 999, currency: 'USD' });
+  it('treats a lone 3-digit fraction as thousands unless the integer part is 0', () => {
+    // Documented decision: $0.125 is a decimal. $1.500 and $100.000 stay thousands.
+    expect(parsed('$0.125')).toMatchObject({ amount: 0.125, currency: 'USD', triggers: true });
+    expect(parsed('$0.001')).toMatchObject({ amount: 0.001, currency: 'USD' });
+    expect(parsed('$0.500')).toMatchObject({ amount: 0.5, currency: 'USD' });
+    expect(parsed('$0.999')).toMatchObject({ amount: 0.999, currency: 'USD' });
+    expect(parsed('0,001').amount).toBe(0.001);
+    expect(parsed('0,500').amount).toBe(0.5);
+    expect(parsed('$0.50').amount).toBe(0.5);
     expect(parsed('$1.500')).toMatchObject({ amount: 1500, currency: 'USD' });
     expect(parsed('$100.000')).toMatchObject({ amount: 100000, currency: 'USD' });
-    expect(parsed('0,001').amount).toBe(1);
   });
 
-  it('does not return Infinity for a huge digit string', () => {
+  it('does not return Infinity, and a string past 300 characters is no match', () => {
     expect(parsed(`1${'0'.repeat(400)}`).amount).toBeNull();
-    expect(parsed('9'.repeat(309)).amount).toBeNull();
-    expect(parsed('9'.repeat(308)).amount).toBe(1e308);
-    expect(Number.isFinite(parsed('9'.repeat(308)).amount)).toBe(true);
+    expect(parsed('9'.repeat(301)).amount).toBeNull();
+    expect(parsed('9'.repeat(308)).amount).toBeNull();
+    const threeHundred = parsed('9'.repeat(300)).amount;
+    expect(threeHundred).toBe(Number('9'.repeat(300)));
+    expect(Number.isFinite(threeHundred)).toBe(true);
   });
 
   it('ignores fullwidth digits and does not throw', () => {
@@ -325,7 +343,7 @@ describe('boundaries called out for this review', () => {
     expect(parsed('＄100')).toMatchObject({ amount: 100, currency: 'USD', triggers: false });
   });
 
-  it('glues a single space between two 3-digit amounts and rejects a double space', () => {
+  it('joins a single space before a 3-digit group, and leaves words in between unmatched', () => {
     expect(parsed('$100 $200')).toMatchObject({ amount: 100200, currency: 'USD', triggers: true });
     expect(parsed('$100 and $200').amount).toBeNull();
     expect(parsed('$100 and €50').amount).toBeNull();
@@ -403,28 +421,52 @@ describe('selection handler', () => {
 });
 
 describe('regex cost', () => {
-  it('parses a 10k-character selection in well under a tenth of a second', () => {
+  it('rejects a selection over 300 characters before any regex', () => {
     const text = `${'word '.repeat(1200)} $1,234.56 ${'tail '.repeat(1200)}`;
     expect(text.length).toBeGreaterThan(10000);
     const start = performance.now();
-    const amount = api.extractAmount(text);
-    const currency = api.detectCurrency(text);
-    api.hasCurrencySymbol(text);
-    expect(performance.now() - start).toBeLessThan(100);
-    expect(amount).toBe(1234.56);
-    expect(currency).toBe('USD');
+    expect(api.extractAmount(text)).toBeNull();
+    expect(api.detectCurrency(text)).toBe('USD');
+    expect(api.hasCurrencySymbol(text)).toBe(false);
+    expect(performance.now() - start).toBeLessThan(50);
+  });
+
+  it('a 10k run of whitespace is no match and does not hang', () => {
+    const start = performance.now();
+    expect(api.extractAmount(' '.repeat(10000))).toBeNull();
+    expect(api.detectCurrency('\u00A0'.repeat(10000))).toBe('USD');
+    expect(api.hasCurrencySymbol('\u202F'.repeat(10000))).toBe(false);
+    expect(performance.now() - start).toBeLessThan(50);
   });
 
   it('a 10k digit string is no match and does not hang', () => {
     const start = performance.now();
     expect(api.extractAmount('9'.repeat(10000))).toBeNull();
-    expect(performance.now() - start).toBeLessThan(100);
+    expect(performance.now() - start).toBeLessThan(50);
+  });
+
+  it('does not backtrack on NBSP runs before an ISO code', () => {
+    for (const count of [28, 40, 100, 280]) {
+      const text = `1${'\u00A0'.repeat(count)}x USD`;
+      expect(text.length).toBeLessThanOrEqual(300);
+      const start = performance.now();
+      expect(api.detectCurrency(text)).toBe('USD');
+      expect(api.hasCurrencySymbol(text)).toBe(true);
+      expect(api.extractAmount(text)).toBe(1);
+      expect(performance.now() - start).toBeLessThan(50);
+    }
+    const capped = `1${'\u00A0'.repeat(1000)}USD`;
+    const start = performance.now();
+    expect(capped.length).toBeGreaterThan(300);
+    expect(api.extractAmount(capped)).toBeNull();
+    expect(api.hasCurrencySymbol(capped)).toBe(false);
+    expect(performance.now() - start).toBeLessThan(50);
   });
 });
 
-// These assert the behavior a user needs. They fail on this branch on purpose:
-// the assertions are the bug report, and the suite stays red until the parser changes.
-describe('bugs found while exploring', () => {
+// The four parser fixes are guarded above and in the sections that follow.
+// Two findings stay deferred, and two new results are still wrong.
+describe('fixes from a7d742d', () => {
   it('keeps a sentence period from erasing a finished amount', () => {
     expect(api.extractAmount('$100.')).toBe(100);
     expect(api.extractAmount('£5.')).toBe(5);
@@ -445,21 +487,145 @@ describe('bugs found while exploring', () => {
     expect(parsed('1,23,456')).toMatchObject({ amount: 123456, currency: 'USD' });
   });
 
-  it('rejects malformed grouping even when a second separator is tacked on', () => {
+  // Deferred with the builder. Both separators skip the group-length check,
+  // so 1,2,3.4 is still 123.4. Out of scope for this fix; the body stays as the repro.
+  it.skip('rejects malformed grouping even when a second separator is tacked on', () => {
     expect(api.extractAmount('1,2,3.4')).toBeNull();
     expect(api.extractAmount('1.2.3,4')).toBeNull();
   });
 
-  it('does not concatenate two amounts that share one space', () => {
+  // Deferred with the builder. A space before exactly three digits is still joined,
+  // so $100 $200 is still 100200. Out of scope for this fix; the body stays as the repro.
+  it.skip('does not concatenate two amounts that share one space', () => {
     expect(api.extractAmount('$100 $200')).toBeNull();
   });
+});
 
-  it('does not backtrack on a long NBSP run before an ISO code', () => {
-    const text = `1${'\u00A0'.repeat(28)}x USD`;
-    const start = performance.now();
-    api.detectCurrency(text);
-    api.hasCurrencySymbol(text);
-    expect(performance.now() - start).toBeLessThan(100);
+function productParagraph() {
+  let text = 'The listed price is $19.99 for this handmade stoneware mug with a lid';
+  while (text.length < 340) text += ' and a gift box';
+  return text;
+}
+
+describe('AC5 commas stay unmatched when a trailing period is dropped', () => {
+  it('gives no match for ,50 and 1, and reads 50. and 1. as finished amounts', () => {
+    expect(api.extractAmount(',50')).toBeNull();
+    expect(api.extractAmount('1,')).toBeNull();
+    expect(api.extractAmount('12,')).toBeNull();
+    expect(api.extractAmount('1..2')).toBeNull();
+    expect(api.extractAmount('1,2,3')).toBeNull();
+    expect(api.extractAmount('50.')).toBe(50);
+    expect(api.extractAmount('1.')).toBe(1);
+    expect(api.extractAmount('')).toBeNull();
+    expect(api.extractAmount('$')).toBeNull();
+  });
+});
+
+describe('whitespace collapsing', () => {
+  // Every whitespace run becomes one ASCII space before the thousands-separator
+  // join. A gap of one space in front of exactly three digits is then deleted.
+  // 1  234, a tab, and a newline therefore read as 1234, the same as one space.
+  // The same join glues separate numbers: Qty 2   $100, 2  100 USD, and
+  // Page 12  345 become 2100, 2100, and 12345. That matches main. It is the
+  // deferred $100 $200 behavior, reached now by collapsing the extra spaces.
+  it('treats a repeated space, a tab, and a newline as one thousands separator', () => {
+    expect(parsed('1  234')).toMatchObject({ amount: 1234, currency: 'USD', triggers: false });
+    expect(parsed('1\t234')).toMatchObject({ amount: 1234, currency: 'USD', triggers: false });
+    expect(parsed('1\n234')).toMatchObject({ amount: 1234, currency: 'USD', triggers: false });
+  });
+
+  it('glues separate numbers that collapse to a space plus three digits', () => {
+    expect(parsed('Qty 2   $100')).toMatchObject({ amount: 2100, currency: 'USD', triggers: true });
+    expect(parsed('2  100 USD')).toMatchObject({ amount: 2100, currency: 'USD', triggers: true });
+    expect(parsed('Page 12  345')).toMatchObject({ amount: 12345, currency: 'USD', triggers: false });
+    expect(parsed('$100  $200')).toMatchObject({ amount: 100200, currency: 'USD', triggers: true });
+  });
+});
+
+describe('300 character cap', () => {
+  const main = loadContentSource(execFileSync('git', ['show', 'origin/main:content.js'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  }));
+
+  it('counts raw length before whitespace is normalized', () => {
+    const under = `${' '.repeat(294)}$19.99`;
+    const over = `${' '.repeat(295)}$19.99`;
+    expect(under.length).toBe(300);
+    expect(over.length).toBe(301);
+    expect(api.extractAmount(under)).toBe(19.99);
+    expect(api.extractAmount(over)).toBeNull();
+    expect(api.detectCurrency(over)).toBe('USD');
+    expect(api.hasCurrencySymbol(over)).toBe(false);
+    expect(main.extractAmount(over)).toBe(19.99);
+  });
+
+  it('drops a product selection of 301 to 600 characters that main still converts', () => {
+    const text = productParagraph();
+    expect(text.length).toBeGreaterThan(300);
+    expect(text.length).toBeLessThanOrEqual(600);
+    expect(text).toContain('$19.99');
+    expect(api.extractAmount(text)).toBeNull();
+    expect(api.hasCurrencySymbol(text)).toBe(false);
+    expect(main.extractAmount(text)).toBe(19.99);
+    expect(main.detectCurrency(text)).toBe('USD');
+  });
+
+  it('trims only the ends in the selection handler, then applies the cap', async () => {
+    const page = mountContent({ sync: { sourceCurrency: 'USD', targetCurrency: 'EUR' } });
+    const lead = `${' '.repeat(295)}$19.99`;
+    expect(lead.length).toBe(301);
+    expect(api.extractAmount(lead)).toBeNull();
+    page.select(lead);
+    page.mouseup();
+    await page.settle();
+    expect(page.messages).toEqual([{ action: 'convert', amount: 19.99, from: 'USD', to: 'EUR' }]);
+
+    page.messages.length = 0;
+    const internal = `Note${' '.repeat(290)} $19.99 today`;
+    expect(internal.trim().length).toBeGreaterThan(300);
+    page.select(internal);
+    page.mouseup();
+    await page.settle();
+    expect(page.messages).toEqual([]);
+  });
+});
+
+describe('still wrong after a7d742d', () => {
+  it('reads a leading dot as a decimal', () => {
+    const cases = ['.50', '.5', '$.50', '.50 USD', 'USD .50'];
+    expect(cases.map((text) => [text, api.extractAmount(text)])).toEqual(
+      cases.map((text) => [text, 0.5]),
+    );
+  });
+
+  it('does not let an ellipsis erase a price', () => {
+    expect([
+      ['Wait... $5', api.extractAmount('Wait... $5')],
+      ['$5...', api.extractAmount('$5...')],
+      ['The price is $5...', api.extractAmount('The price is $5...')],
+      ['1..2', api.extractAmount('1..2')],
+    ]).toEqual([
+      ['Wait... $5', 5],
+      ['$5...', 5],
+      ['The price is $5...', 5],
+      ['1..2', null],
+    ]);
+  });
+});
+
+describe('tooltip text is assigned with textContent', () => {
+  it('puts amounts and errors in textContent and keeps the shell free of selection text', () => {
+    const source = contentSource();
+    expect(source).toContain("tooltip.querySelector('.cct-original').textContent");
+    expect(source).toContain("tooltip.querySelector('.cct-converted').textContent");
+    expect(source).toContain('rateEl.textContent');
+    expect(source).toContain('error.textContent');
+    const template = source.slice(
+      source.indexOf('tooltip.innerHTML'),
+      source.indexOf('document.body.appendChild(tooltip)'),
+    );
+    expect(template).not.toMatch(/\$\{/);
   });
 });
 

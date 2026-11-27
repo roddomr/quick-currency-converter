@@ -93,11 +93,13 @@ describe('AC13 AC14 AC15 scope of the merged cache', () => {
   });
 });
 
-const feature = '52b4cadd51dddb415d7b1d5bf6cf016f75d9edd8';
+// The feature branch moves. Compare it with origin/main, not with 52b4cad.
+const feature = 'origin/fix/amount-currency-parsing';
+const trunk = 'origin/main';
 
 describe('PR2 scope is content.js only', () => {
-  it('the feature commit changes content.js and nothing else', () => {
-    const changed = git(['diff', '--name-only', merged, feature])
+  it('the feature branch differs from origin/main only in content.js', () => {
+    const changed = git(['diff', '--name-only', trunk, feature])
       .trim()
       .split('\n')
       .filter(Boolean)
@@ -107,12 +109,12 @@ describe('PR2 scope is content.js only', () => {
 
   it('does not edit feature code on this QA branch', () => {
     expect(fs.readFileSync(path.join(ROOT, 'content.js'))).toEqual(gitBuffer(['show', `${feature}:content.js`]));
-    expect(fs.readFileSync(path.join(ROOT, 'background.js'))).toEqual(gitBuffer(['show', `${merged}:background.js`]));
-    expect(fs.readFileSync(path.join(ROOT, 'popup.js'))).toEqual(gitBuffer(['show', `${merged}:popup.js`]));
+    expect(fs.readFileSync(path.join(ROOT, 'background.js'))).toEqual(gitBuffer(['show', `${trunk}:background.js`]));
+    expect(fs.readFileSync(path.join(ROOT, 'popup.js'))).toEqual(gitBuffer(['show', `${trunk}:popup.js`]));
   });
 
   it('keeps the content-script message name and storage keys', () => {
-    const before = git(['show', `${merged}:content.js`]);
+    const before = git(['show', `${trunk}:content.js`]);
     const after = git(['show', `${feature}:content.js`]);
     const actions = (source) => [...source.matchAll(/action:\s*'([^']+)'/g)].map((match) => match[1]);
     expect(actions(after)).toEqual(actions(before));
@@ -132,5 +134,6 @@ describe('PR2 scope is content.js only', () => {
       vitest: '^3.2.4',
     });
     expect(git(['show', `${feature}:content.js`])).not.toMatch(/from\s+['"]|require\(/);
+    expect(git(['diff', '--name-only', trunk, 'HEAD'])).not.toMatch(/^background\.js$|^popup\.js$|^manifest\.json$/m);
   });
 });

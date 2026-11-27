@@ -152,6 +152,14 @@ test.describe.serial('content-script parsing in Chrome for Testing', () => {
     await expectConversion('usd', 1234, 'USD', 'EUR');
   });
 
+  test('$100. keeps the sentence period from erasing the amount', async () => {
+    await expectConversion('usd-sentence', 100, 'USD', 'EUR');
+  });
+
+  test('₹1,23,456 converts as 123456 INR', async () => {
+    await expectConversion('inr-indian', 123456, 'INR', 'EUR');
+  });
+
   test('$1,234.56 is unchanged', async () => {
     await expectConversion('usd-decimals', 1234.56, 'USD', 'EUR');
   });

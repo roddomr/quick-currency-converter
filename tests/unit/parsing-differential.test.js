@@ -100,7 +100,12 @@ const rows = [
   ['1,2,3.4', 'same', '123.4|USD|0'],
   ['1.2.3,4', 'same', '123.4|USD|0'],
   ['$100 $200', 'same', '100200|USD|1'],
-  ['9'.repeat(308), 'same', '1e+308|USD|0'],
+  ['$100  $200', 'same', '100200|USD|1'],
+  ['1\t234', 'same', '1234|USD|0'],
+  ['1\n234', 'same', '1234|USD|0'],
+  ['Qty 2   $100', 'same', '2100|USD|1'],
+  ['2  100 USD', 'same', '2100|USD|1'],
+  ['Page 12  345', 'same', '12345|USD|0'],
   ['＄100', 'same', '100|USD|0'],
 
   // AC1 / AC6. Three digits after one separator are thousands, not a decimal.
@@ -113,8 +118,8 @@ const rows = [
   ['12,500', 'intended', '12500|USD|0'],
   ['12.500', 'intended', '12500|USD|0'],
   ['$12.500', 'intended', '12500|USD|1'],
-  ['$0.125', 'intended', '125|USD|1'],
-  ['$0.500', 'intended', '500|USD|1'],
+  ['$0.125', 'same', '0.125|USD|1'],
+  ['$0.500', 'same', '0.5|USD|1'],
   ['$1.500', 'intended', '1500|USD|1'],
   ['$100.000', 'intended', '100000|USD|1'],
   ['1,2345', 'intended', 'null|USD|0'],
@@ -126,10 +131,8 @@ const rows = [
   ['1.2.3', 'intended', 'null|USD|0'],
   [',50', 'intended', 'null|USD|0'],
   ['1,', 'intended', 'null|USD|0'],
-  ['.50', 'intended', 'null|USD|0'],
-  ['50.', 'intended', 'null|USD|0'],
-  ['1.', 'intended', 'null|USD|0'],
-  ['.5', 'intended', 'null|USD|0'],
+  ['50.', 'same', '50|USD|0'],
+  ['1.', 'same', '1|USD|0'],
   ['12,', 'intended', 'null|USD|0'],
   ['', 'intended', 'null|USD|0'],
   ['   ', 'intended', 'null|USD|0'],
@@ -137,11 +140,12 @@ const rows = [
   ['€', 'intended', 'null|EUR|1'],
   ['1 23', 'intended', 'null|USD|0'],
   ['1 2345', 'intended', 'null|USD|0'],
-  ['1  234', 'intended', 'null|USD|0'],
+  ['1  234', 'same', '1234|USD|0'],
   ['$100 and $200', 'intended', 'null|USD|1'],
-  ['$100  $200', 'intended', 'null|USD|1'],
   ['TOP', 'intended', 'null|USD|0'],
   [`1${'0'.repeat(400)}`, 'intended', 'null|USD|0'],
+  ['9'.repeat(301), 'intended', 'null|USD|0'],
+  ['9'.repeat(308), 'intended', 'null|USD|0'],
   ['9'.repeat(309), 'intended', 'null|USD|0'],
   ['１００', 'intended', 'null|USD|0'],
   ['$１００', 'intended', 'null|USD|1'],
@@ -209,22 +213,46 @@ const rows = [
   ['100 gbp', 'intended', '100|GBP|0'],
   ['100 jpy', 'intended', '100|JPY|0'],
 
-  // Not covered by the acceptance rules. Main parsed these; this branch does not.
-  ['$100.', 'regression', 'null|USD|1'],
-  ['£5.', 'regression', 'null|GBP|1'],
-  ['$4.', 'regression', 'null|USD|1'],
-  ['$1,234.', 'regression', 'null|USD|1'],
-  ['$1,234.56.', 'regression', 'null|USD|1'],
-  ['The price is $100.', 'regression', 'null|USD|1'],
-  ['€12,50.', 'regression', 'null|EUR|1'],
-  ['100 zł.', 'regression', 'null|PLN|1'],
-  ['100zł.', 'regression', 'null|PLN|1'],
-  ['100 kr.', 'regression', 'null|SEK|1'],
-  ['5 kr.', 'regression', 'null|SEK|1'],
-  ['ca. $5', 'regression', 'null|USD|1'],
-  ['₹1,23,456', 'regression', 'null|INR|1'],
-  ['1,23,456', 'regression', 'null|USD|0'],
+  // Sentence periods and Indian grouping now follow the documented rules.
+  // Where main already returned the same amount and currency, the row is "same".
+  ['$100.', 'same', '100|USD|1'],
+  ['£5.', 'same', '5|GBP|1'],
+  ['$4.', 'same', '4|USD|1'],
+  ['$1,234.', 'same', '1234|USD|1'],
+  ['$1,234.56.', 'same', '1234.56|USD|1'],
+  ['The price is $100.', 'same', '100|USD|1'],
+  ['€12,50.', 'intended', '12.5|EUR|1'],
+  ['100 zł.', 'intended', '100|PLN|1'],
+  ['100zł.', 'intended', '100|PLN|1'],
+  ['100 kr.', 'intended', '100|SEK|1'],
+  ['5 kr.', 'intended', '5|SEK|1'],
+  ['ca. $5', 'intended', '5|USD|1'],
+  ['₹1,23,456', 'intended', '123456|INR|1'],
+  ['1,23,456', 'same', '123456|USD|0'],
+
+  // Leading dot is dropped, so .50 becomes 50. Main keeps the decimal (0.5).
+  ['.50', 'regression', '50|USD|0'],
+  ['.5', 'regression', '5|USD|0'],
+  ['$.50', 'regression', '50|USD|1'],
+  ['.50 USD', 'regression', '50|USD|1'],
+  ['USD .50', 'regression', '50|USD|1'],
+
+  // Any ".." rejects the whole selection, so an ellipsis erases a real price.
+  // 1..2 stays no match, which AC5 requires; these rows are the collateral.
+  ['Wait... $5', 'regression', 'null|USD|1'],
+  ['$5...', 'regression', 'null|USD|1'],
+  ['The price is $5...', 'regression', 'null|USD|1'],
+
+  // Cap is raw length, before whitespace normalization. Main still converts.
+  [' '.repeat(295) + '$19.99', 'regression', 'null|USD|0'],
+  [productParagraph(), 'regression', 'null|USD|0'],
 ];
+
+function productParagraph() {
+  let text = 'The listed price is $19.99 for this handmade stoneware mug with a lid';
+  while (text.length < 340) text += ' and a gift box';
+  return text;
+}
 
 describe('differential versus origin/main content.js', () => {
   const cases = rows.map(([text, kind, expected]) => ({
@@ -256,20 +284,16 @@ describe('differential versus origin/main content.js', () => {
       }));
     const regressions = changed.filter((row) => row.class === 'regression').map((row) => row.input);
     expect(regressions).toEqual([
-      '$100.',
-      '£5.',
-      '$4.',
-      '$1,234.',
-      '$1,234.56.',
-      'The price is $100.',
-      '€12,50.',
-      '100 zł.',
-      '100zł.',
-      '100 kr.',
-      '5 kr.',
-      'ca. $5',
-      '₹1,23,456',
-      '1,23,456',
+      '.50',
+      '.5',
+      '$.50',
+      '.50 USD',
+      'USD .50',
+      'Wait... $5',
+      '$5...',
+      'The price is $5...',
+      ' '.repeat(295) + '$19.99',
+      productParagraph(),
     ]);
     expect(changed.every((row) => row.class === 'intended' || row.class === 'regression')).toBe(true);
     expect(changed.some((row) => row.class === 'intended')).toBe(true);
