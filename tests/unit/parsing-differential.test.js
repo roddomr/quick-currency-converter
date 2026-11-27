@@ -230,18 +230,28 @@ const rows = [
   ['₹1,23,456', 'intended', '123456|INR|1'],
   ['1,23,456', 'same', '123456|USD|0'],
 
-  // Leading dot is dropped, so .50 becomes 50. Main keeps the decimal (0.5).
-  ['.50', 'regression', '50|USD|0'],
-  ['.5', 'regression', '5|USD|0'],
-  ['$.50', 'regression', '50|USD|1'],
-  ['.50 USD', 'regression', '50|USD|1'],
-  ['USD .50', 'regression', '50|USD|1'],
+  // A dot directly followed by a digit is a decimal, including a leading one.
+  // An ellipsis that is not between digits is dropped. Both now match main.
+  ['.50', 'same', '0.5|USD|0'],
+  ['.5', 'same', '0.5|USD|0'],
+  ['$.50', 'same', '0.5|USD|1'],
+  ['.50 USD', 'same', '0.5|USD|1'],
+  ['USD .50', 'same', '0.5|USD|1'],
+  ['Wait... $5', 'same', '5|USD|1'],
+  ['$5...', 'same', '5|USD|1'],
+  ['The price is $5...', 'same', '5|USD|1'],
+  ['$5.', 'same', '5|USD|1'],
+  ['$5..', 'same', '5|USD|1'],
+  ['$ .50', 'same', '0.5|USD|1'],
 
-  // Any ".." rejects the whole selection, so an ellipsis erases a real price.
-  // 1..2 stays no match, which AC5 requires; these rows are the collateral.
-  ['Wait... $5', 'regression', 'null|USD|1'],
-  ['$5...', 'regression', 'null|USD|1'],
-  ['The price is $5...', 'regression', 'null|USD|1'],
+  // ".." between digits is no match. A dot that is not directly followed by a
+  // digit is dropped, so ". 50" becomes 50. ".." with no digit before it keeps
+  // the dot that a digit follows, so "..5" is 0.5.
+  ['5...50', 'intended', 'null|USD|0'],
+  ['. 50', 'intended', '50|USD|0'],
+  ['0.50.', 'intended', '0.5|USD|0'],
+  ['€,50', 'intended', 'null|EUR|1'],
+  ['..5', 'intended', '0.5|USD|0'],
 
   // Cap is raw length, before whitespace normalization. Main still converts.
   [' '.repeat(295) + '$19.99', 'regression', 'null|USD|0'],
@@ -284,14 +294,6 @@ describe('differential versus origin/main content.js', () => {
       }));
     const regressions = changed.filter((row) => row.class === 'regression').map((row) => row.input);
     expect(regressions).toEqual([
-      '.50',
-      '.5',
-      '$.50',
-      '.50 USD',
-      'USD .50',
-      'Wait... $5',
-      '$5...',
-      'The price is $5...',
       ' '.repeat(295) + '$19.99',
       productParagraph(),
     ]);

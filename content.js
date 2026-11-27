@@ -116,10 +116,23 @@ function normalizeSelectionWhitespace(text) {
     return text.replace(/[\s\u00A0\u202F]+/g, ' ');
 }
 
-// A "." that is not between two digits is a sentence ending or an abbreviation
-// ("$100.", "ca. $5"), not part of the amount. "1..2" stays malformed.
+// Keep a "." between digits, and a leading decimal point (directly followed
+// by a digit, not preceded by one): ".50" is 0.50. Drop every other "."
+// ("$100.", "ca. $5", "Wait... $5"). ".." between digits ("1..2") is not
+// a number. An ellipsis that is not between digits is just dropped.
 function dropPeriodsNotBetweenDigits(text) {
-    if (text.indexOf('..') !== -1) return null;
+    for (let i = 0; i < text.length - 1; i++) {
+        if (text[i] !== '.' || text[i + 1] !== '.') continue;
+        let start = i;
+        while (start > 0 && text[start - 1] === '.') start--;
+        let end = i + 1;
+        while (end + 1 < text.length && text[end + 1] === '.') end++;
+        const prevDigit = start > 0 && text[start - 1] >= '0' && text[start - 1] <= '9';
+        const nextDigit = end + 1 < text.length && text[end + 1] >= '0' && text[end + 1] <= '9';
+        if (prevDigit && nextDigit) return null;
+        i = end;
+    }
+
     let out = '';
     for (let i = 0; i < text.length; i++) {
         const ch = text[i];
@@ -127,9 +140,8 @@ function dropPeriodsNotBetweenDigits(text) {
             out += ch;
             continue;
         }
-        const prevDigit = i > 0 && text[i - 1] >= '0' && text[i - 1] <= '9';
         const nextDigit = i + 1 < text.length && text[i + 1] >= '0' && text[i + 1] <= '9';
-        if (prevDigit && nextDigit) out += ch;
+        if (nextDigit) out += ch;
     }
     return out;
 }
@@ -245,7 +257,11 @@ function normalizeAmount(cleaned) {
     if (parts.length === 2) {
         const head = parts[0];
         const tail = parts[1];
-        if (!/^\d+$/.test(head) || !/^\d+$/.test(tail)) return null;
+        if (!/^\d+$/.test(tail)) return null;
+        // A leading decimal point has no integer digits (".50" → 0.50).
+        // A leading comma (",50") is not a number.
+        if (head === '') return separator === '.' ? '0.' + tail : null;
+        if (!/^\d+$/.test(head)) return null;
         // DECISION (#6): a lone separator followed by exactly 3 digits is a
         // thousands separator, so "1.234" and "1,234" mean 1234. "1.500" and
         // "100.000" stay thousands (1500 and 100000). A lone separator followed

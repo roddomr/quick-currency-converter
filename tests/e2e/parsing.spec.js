@@ -156,6 +156,14 @@ test.describe.serial('content-script parsing in Chrome for Testing', () => {
     await expectConversion('usd-sentence', 100, 'USD', 'EUR');
   });
 
+  test('$.50 is half a dollar', async () => {
+    await expectConversion('usd-leading', 0.5, 'USD', 'EUR');
+  });
+
+  test('The price is $5... keeps the amount after the ellipsis', async () => {
+    await expectConversion('usd-ellipsis', 5, 'USD', 'EUR');
+  });
+
   test('₹1,23,456 converts as 123456 INR', async () => {
     await expectConversion('inr-indian', 123456, 'INR', 'EUR');
   });

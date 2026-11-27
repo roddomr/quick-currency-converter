@@ -462,10 +462,25 @@ describe('regex cost', () => {
     expect(api.hasCurrencySymbol(capped)).toBe(false);
     expect(performance.now() - start).toBeLessThan(50);
   });
+
+  it('finishes a near-300-character mix of dots and spaces', () => {
+    const under = `${'. '.repeat(140)}1..2 ${'.'.repeat(14)}`;
+    expect(under.length).toBeGreaterThan(280);
+    expect(under.length).toBeLessThanOrEqual(300);
+    const over = `${under} $5`;
+    expect(over.length).toBeGreaterThan(300);
+    const start = performance.now();
+    expect(api.extractAmount(under)).toBeNull();
+    expect(api.detectCurrency(under)).toBe('USD');
+    expect(api.hasCurrencySymbol(under)).toBe(false);
+    expect(api.extractAmount(over)).toBeNull();
+    expect(api.detectCurrency(`${' .'.repeat(90)} USD`)).toBe('USD');
+    expect(performance.now() - start).toBeLessThan(50);
+  });
 });
 
-// The four parser fixes are guarded above and in the sections that follow.
-// Two findings stay deferred, and two new results are still wrong.
+// The parser fixes are guarded above and in the sections that follow.
+// Two findings stay deferred.
 describe('fixes from a7d742d', () => {
   it('keeps a sentence period from erasing a finished amount', () => {
     expect(api.extractAmount('$100.')).toBe(100);
@@ -591,26 +606,38 @@ describe('300 character cap', () => {
   });
 });
 
-describe('still wrong after a7d742d', () => {
-  it('reads a leading dot as a decimal', () => {
-    const cases = ['.50', '.5', '$.50', '.50 USD', 'USD .50'];
-    expect(cases.map((text) => [text, api.extractAmount(text)])).toEqual(
-      cases.map((text) => [text, 0.5]),
-    );
+describe('leading decimals and ellipses', () => {
+  it('keeps a dot that is directly followed by a digit', () => {
+    expect(parsed('.50')).toMatchObject({ amount: 0.5, currency: 'USD', triggers: false });
+    expect(parsed('.5')).toMatchObject({ amount: 0.5, currency: 'USD', triggers: false });
+    expect(parsed('$.50')).toMatchObject({ amount: 0.5, currency: 'USD', triggers: true });
+    expect(parsed('.50 USD')).toMatchObject({ amount: 0.5, currency: 'USD', triggers: true });
+    expect(parsed('USD .50')).toMatchObject({ amount: 0.5, currency: 'USD', triggers: true });
+    expect(parsed('$ .50')).toMatchObject({ amount: 0.5, currency: 'USD', triggers: true });
+    expect(parsed('0.50.')).toMatchObject({ amount: 0.5, currency: 'USD', triggers: false });
   });
 
-  it('does not let an ellipsis erase a price', () => {
-    expect([
-      ['Wait... $5', api.extractAmount('Wait... $5')],
-      ['$5...', api.extractAmount('$5...')],
-      ['The price is $5...', api.extractAmount('The price is $5...')],
-      ['1..2', api.extractAmount('1..2')],
-    ]).toEqual([
-      ['Wait... $5', 5],
-      ['$5...', 5],
-      ['The price is $5...', 5],
-      ['1..2', null],
-    ]);
+  it('drops a trailing period and an ellipsis that is not between digits', () => {
+    expect(parsed('$5.')).toMatchObject({ amount: 5, currency: 'USD', triggers: true });
+    expect(parsed('$5..')).toMatchObject({ amount: 5, currency: 'USD', triggers: true });
+    expect(parsed('$5...')).toMatchObject({ amount: 5, currency: 'USD', triggers: true });
+    expect(parsed('Wait... $5')).toMatchObject({ amount: 5, currency: 'USD', triggers: true });
+    expect(parsed('The price is $5...')).toMatchObject({ amount: 5, currency: 'USD', triggers: true });
+  });
+
+  it('rejects a dot run only when digits sit on both sides', () => {
+    expect(api.extractAmount('1..2')).toBeNull();
+    expect(api.extractAmount('5...50')).toBeNull();
+    expect(api.extractAmount('1.2.3')).toBeNull();
+    expect(api.extractAmount('1,')).toBeNull();
+    expect(parsed('€,50')).toMatchObject({ amount: null, currency: 'EUR', triggers: true });
+  });
+
+  it('drops a dot that is not directly followed by a digit', () => {
+    // ". 50" has a space after the dot, so the dot is dropped and the amount is 50.
+    // "..5" is not between digits; the dot that a digit follows is kept, so it is 0.5.
+    expect(parsed('. 50')).toMatchObject({ amount: 50, currency: 'USD', triggers: false });
+    expect(parsed('..5')).toMatchObject({ amount: 0.5, currency: 'USD', triggers: false });
   });
 });
 

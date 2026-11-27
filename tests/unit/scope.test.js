@@ -93,7 +93,7 @@ describe('AC13 AC14 AC15 scope of the merged cache', () => {
   });
 });
 
-// The feature branch moves. Compare it with origin/main, not with 52b4cad.
+// Compare origin/main with the PR branch. The branch moves, so this is the ref name.
 const feature = 'origin/fix/amount-currency-parsing';
 const trunk = 'origin/main';
 
