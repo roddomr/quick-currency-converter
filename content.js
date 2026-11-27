@@ -262,16 +262,17 @@ function normalizeAmount(cleaned) {
         // A leading comma (",50") is not a number.
         if (head === '') return separator === '.' ? '0.' + tail : null;
         if (!/^\d+$/.test(head)) return null;
-        // DECISION (#6): a lone separator followed by exactly 3 digits is a
-        // thousands separator, so "1.234" and "1,234" mean 1234. "1.500" and
-        // "100.000" stay thousands (1500 and 100000). A lone separator followed
-        // by 1-2 digits is the decimal point ("12,50" → 12.5, "0.99" → 0.99).
-        // When the integer part is 0, that same separator is a decimal even if
-        // the fraction has 3 digits: "0.125" is 0.125 and "0,500" is 0.5.
+        // A single "." and no "," is the decimal point, even when exactly 3
+        // digits follow it: "1.500" is 1.5 and "12.345" is 12.345. Two or
+        // more dots are thousands grouping, handled below ("1.500.000").
+        // A lone comma followed by exactly 3 digits is still thousands
+        // ("1,500" is 1500, "1,234" is 1234). 1-2 digits after a comma are
+        // the decimal point ("12,50" → 12.5). A comma after 0 is a decimal
+        // even with 3 digits ("0,500" is 0.5). "0.125" is 0.125.
+        if (separator === '.') return head + '.' + tail;
         if (/^0+$/.test(head)) return '0.' + tail;
         if (tail.length === 3) return head + tail;
         if (tail.length <= 2) return head + '.' + tail;
-        if (separator === '.' && tail.length > 3) return head + '.' + tail;
         return null;
     }
 
