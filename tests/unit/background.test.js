@@ -387,7 +387,7 @@ describe('AC9 storage.local only; sync settings stay put', () => {
 });
 
 describe('AC12 conversion numbers match main for valid inputs', () => {
-  const mainSource = execFileSync('git', ['show', 'main:background.js'], {
+  const mainSource = execFileSync('git', ['show', 'origin/main:background.js'], {
     cwd: ROOT,
     encoding: 'utf8',
   });
