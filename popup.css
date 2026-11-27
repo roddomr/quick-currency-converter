@@ -193,6 +193,19 @@ body {
     letter-spacing: 2px;
 }
 
+.result-box.has-error .result-amount {
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.45;
+    color: #fecaca;
+    text-shadow: none;
+    overflow-wrap: anywhere;
+}
+
+.result-box.has-error .result-currency {
+    display: none;
+}
+
 .rate-info {
     text-align: center;
     font-size: 12px;

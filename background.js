@@ -2,10 +2,9 @@
 
 const EXCHANGE_API_URL = 'https://api.exchangerate-api.com/v4/latest/';
 
-// Cache exchange rates for 30 minutes
-let ratesCache = {};
-let lastFetchTime = 0;
+// One chrome.storage.local entry per base, e.g. "rates:USD" → { rates, fetchedAt }.
 const CACHE_DURATION = 30 * 60 * 1000; // 30 minutes
+const BASE_PATTERN = /^[A-Z]{3}$/;
 
 // Currency symbols mapping
 const CURRENCY_SYMBOLS = {
@@ -28,36 +27,103 @@ const CURRENCY_SYMBOLS = {
   'CHF': 'CHF'
 };
 
-// Fetch exchange rates
-async function fetchRates(baseCurrency) {
-  const now = Date.now();
+function ratesKey(base) {
+  return `rates:${base}`;
+}
 
-  // Check cache
-  if (ratesCache[baseCurrency] && (now - lastFetchTime) < CACHE_DURATION) {
-    return ratesCache[baseCurrency];
-  }
+function normalizeBase(baseCurrency) {
+  if (typeof baseCurrency !== 'string') return '';
+  return baseCurrency.trim().toUpperCase();
+}
 
+function isPlainObject(value) {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+// Missing, malformed, non-numeric, or future fetchedAt is a cache miss.
+function usableEntry(value, now) {
+  if (!isPlainObject(value) || !isPlainObject(value.rates)) return null;
+  if (typeof value.fetchedAt !== 'number' || !Number.isFinite(value.fetchedAt)) return null;
+  if (value.fetchedAt > now) return null;
+  return { rates: value.rates, fetchedAt: value.fetchedAt };
+}
+
+async function readEntry(base, now) {
   try {
-    const response = await fetch(`${EXCHANGE_API_URL}${baseCurrency}`);
-    if (!response.ok) throw new Error('Failed to fetch rates');
-
-    const data = await response.json();
-    ratesCache[baseCurrency] = data.rates;
-    lastFetchTime = now;
-
-    return data.rates;
+    const stored = await chrome.storage.local.get(ratesKey(base));
+    return usableEntry(stored && stored[ratesKey(base)], now);
   } catch (error) {
-    console.error('Error fetching rates:', error);
-    throw error;
+    return null;
   }
 }
 
-// Convert currency
+async function requestRates(base) {
+  const response = await fetch(`${EXCHANGE_API_URL}${base}`);
+  if (!response || !response.ok) {
+    throw new Error('Failed to fetch rates');
+  }
+
+  const data = await response.json();
+  if (!isPlainObject(data) || !isPlainObject(data.rates)) {
+    throw new Error('Invalid rate data');
+  }
+
+  return data.rates;
+}
+
+// Fetch exchange rates. Fresh entries skip the network. A failed refresh of an
+// expired entry returns { rates, stale: true } and does not write storage.
+async function fetchRates(baseCurrency, options = {}) {
+  const base = normalizeBase(baseCurrency);
+  if (!BASE_PATTERN.test(base)) {
+    throw new Error('Enter a valid 3-letter currency code.');
+  }
+
+  const now = Date.now();
+  const entry = await readEntry(base, now);
+  if (entry && !options.force && (now - entry.fetchedAt) < CACHE_DURATION) {
+    return { rates: entry.rates, stale: false };
+  }
+
+  let rates;
+  try {
+    rates = await requestRates(base);
+  } catch (error) {
+    console.error('Error fetching rates:', error);
+    if (entry) {
+      return { rates: entry.rates, stale: true };
+    }
+    throw new Error('Could not load exchange rates. Check your connection and try again.');
+  }
+
+  const fetchedAt = Date.now();
+  await chrome.storage.local.set({
+    [ratesKey(base)]: { rates, fetchedAt }
+  });
+  return { rates, stale: false };
+}
+
+// Convert currency. A stale cache is not a current rate: the tooltip treats
+// any success as fresh, so the convert path returns an error instead.
 async function convertCurrency(amount, fromCurrency, toCurrency) {
-  const rates = await fetchRates(fromCurrency);
+  const { rates, stale } = await fetchRates(fromCurrency);
+  if (stale) {
+    throw new Error('Rates are out of date and could not be refreshed. Try again later.');
+  }
   if (!rates[toCurrency]) throw new Error(`Currency ${toCurrency} not found`);
 
   return amount * rates[toCurrency];
+}
+
+function sendRates(result) {
+  return { success: true, rates: result.rates, stale: !!result.stale };
+}
+
+function sendFailure(error) {
+  const message = error && typeof error.message === 'string' && error.message && !/[\r\n]/.test(error.message)
+    ? error.message
+    : 'Could not load exchange rates. Try again.';
+  return { success: false, error: message };
 }
 
 // Listen for messages from content script
@@ -65,7 +131,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === 'convert') {
     convertCurrency(request.amount, request.from, request.to)
       .then(result => sendResponse({ success: true, result }))
-      .catch(error => sendResponse({ success: false, error: error.message }));
+      .catch(error => sendResponse(sendFailure(error)));
     return true; // Keep channel open for async response
   }
 
@@ -76,18 +142,16 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
   if (request.action === 'getRates') {
     fetchRates(request.base)
-      .then(rates => sendResponse({ success: true, rates }))
-      .catch(error => sendResponse({ success: false, error: error.message }));
+      .then(result => sendResponse(sendRates(result)))
+      .catch(error => sendResponse(sendFailure(error)));
     return true;
   }
 
-  // Force refresh - clear cache and fetch new rates
+  // Force refresh — refetch this base only; other bases stay as they are.
   if (request.action === 'forceRefresh') {
-    ratesCache = {};
-    lastFetchTime = 0;
-    fetchRates(request.base)
-      .then(rates => sendResponse({ success: true, rates }))
-      .catch(error => sendResponse({ success: false, error: error.message }));
+    fetchRates(request.base, { force: true })
+      .then(result => sendResponse(sendRates(result)))
+      .catch(error => sendResponse(sendFailure(error)));
     return true;
   }
 });

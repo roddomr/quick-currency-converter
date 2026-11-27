@@ -49,8 +49,11 @@ const elements = {
     saveSettings: document.getElementById('saveSettings'),
     ratesGrid: document.getElementById('ratesGrid'),
     ratesUpdated: document.getElementById('ratesUpdated'),
-    refreshRates: document.getElementById('refreshRates')
+    refreshRates: document.getElementById('refreshRates'),
+    resultBox: document.getElementById('resultBox')
 };
+
+let ratesError = '';
 
 // Initialize
 document.addEventListener('DOMContentLoaded', init);
@@ -100,23 +103,57 @@ async function loadSettings() {
     });
 }
 
+function readableRatesError(response, runtimeError) {
+    if (runtimeError || !response) {
+        return 'Could not load exchange rates. Try again.';
+    }
+    if (response.stale) {
+        return 'Exchange rates are out of date and could not be refreshed. Try again.';
+    }
+    const raw = typeof response.error === 'string' ? response.error.trim() : '';
+    if (raw && raw.length <= 180 && !/[\r\n]/.test(raw)) {
+        return raw;
+    }
+    return 'Could not load exchange rates. Check your connection and try again.';
+}
+
+function showRatesError(message) {
+    ratesError = message || 'Could not load exchange rates. Try again.';
+    currentRates = {};
+    elements.ratesGrid.innerHTML = '';
+    elements.ratesUpdated.textContent = 'Rates unavailable';
+    elements.resultBox.classList.add('has-error');
+    elements.resultAmount.textContent = ratesError;
+    elements.resultCurrency.textContent = '';
+    elements.rateInfo.textContent = '';
+}
+
+function applyFreshRates(rates, updatedLabel) {
+    currentRates = rates;
+    ratesError = '';
+    elements.resultBox.classList.remove('has-error');
+    updateRatesGrid();
+    elements.ratesUpdated.textContent = updatedLabel;
+}
+
 // Fetch exchange rates
 async function fetchRates() {
     const baseCurrency = elements.fromCurrency.value;
 
     return new Promise(resolve => {
         chrome.runtime.sendMessage({ action: 'getRates', base: baseCurrency }, response => {
-            if (response && response.success) {
-                currentRates = response.rates;
-                updateRatesGrid();
-                elements.ratesUpdated.textContent = `Last updated: ${new Date().toLocaleTimeString()}`;
+            const runtimeError = chrome.runtime.lastError;
+            if (runtimeError || !response || !response.success || response.stale || !response.rates) {
+                showRatesError(readableRatesError(response, runtimeError));
+            } else {
+                applyFreshRates(response.rates, `Last updated: ${new Date().toLocaleTimeString()}`);
             }
             resolve();
         });
     });
 }
 
-// Force refresh rates (clear cache and fetch new)
+// Force refresh rates for the selected base currency
 async function forceRefreshRates() {
     const baseCurrency = elements.fromCurrency.value;
 
@@ -128,13 +165,15 @@ async function forceRefreshRates() {
             // Remove spinning animation
             elements.refreshRates.classList.remove('spinning');
 
-            if (response && response.success) {
-                currentRates = response.rates;
-                updateRatesGrid();
-                elements.ratesUpdated.textContent = `Last updated: ${new Date().toLocaleTimeString()} ✓`;
-                convert();
+            const runtimeError = chrome.runtime.lastError;
+            if (runtimeError || !response || !response.success || response.stale || !response.rates) {
+                if (ratesError || !Object.keys(currentRates).length) {
+                    showRatesError(readableRatesError(response, runtimeError));
+                }
+                elements.ratesUpdated.textContent = 'Update failed. Try again.';
             } else {
-                elements.ratesUpdated.textContent = `Update failed. Try again.`;
+                applyFreshRates(response.rates, `Last updated: ${new Date().toLocaleTimeString()} ✓`);
+                convert();
             }
             resolve();
         });
@@ -168,20 +207,32 @@ function convert() {
     const fromCurrency = elements.fromCurrency.value;
     const toCurrency = elements.toCurrency.value;
 
-    if (fromCurrency === toCurrency) {
+    if (!ratesError && fromCurrency === toCurrency) {
+        elements.resultBox.classList.remove('has-error');
         elements.resultAmount.textContent = formatNumber(amount);
         elements.resultCurrency.textContent = toCurrency;
         elements.rateInfo.textContent = 'Same currency';
         return;
     }
 
-    const rate = currentRates[toCurrency];
+    const rate = !ratesError && currentRates[toCurrency];
     if (!rate) {
+        if (ratesError) {
+            elements.resultBox.classList.add('has-error');
+            elements.resultAmount.textContent = ratesError;
+            elements.resultCurrency.textContent = '';
+            elements.rateInfo.textContent = '';
+            return;
+        }
+        elements.resultBox.classList.remove('has-error');
         elements.resultAmount.textContent = '--';
+        elements.resultCurrency.textContent = '';
         elements.rateInfo.textContent = 'Rate not available';
         return;
     }
 
+    ratesError = '';
+    elements.resultBox.classList.remove('has-error');
     const result = amount * rate;
     elements.resultAmount.textContent = formatNumber(result);
     elements.resultCurrency.textContent = toCurrency;
