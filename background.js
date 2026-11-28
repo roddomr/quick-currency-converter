@@ -110,9 +110,14 @@ async function convertCurrency(amount, fromCurrency, toCurrency) {
   if (stale) {
     throw new Error('Rates are out of date and could not be refreshed. Try again later.');
   }
-  if (!Object.hasOwn(rates, toCurrency)) throw new Error('Currency not found');
+  const rate = Object.hasOwn(rates, toCurrency) ? rates[toCurrency] : undefined;
+  if (typeof rate !== 'number' || !Number.isFinite(rate)) {
+    throw new Error('Currency not found');
+  }
 
-  return amount * rates[toCurrency];
+  const result = amount * rate;
+  if (!Number.isFinite(result)) throw new Error('Invalid amount');
+  return result;
 }
 
 function sendRates(result) {
@@ -135,7 +140,7 @@ function isTrustedSender(sender) {
 }
 
 // Non-negative amounts must be finite and below 1e15. A negative number is
-// still multiplied by the rate, which is what convert did before these checks.
+// still multiplied by the rate. convertCurrency rejects a non-finite product.
 function isAllowedAmount(amount) {
   if (typeof amount !== 'number' || !Number.isFinite(amount)) return false;
   if (amount < 0) return true;
