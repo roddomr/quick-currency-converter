@@ -4,8 +4,7 @@
     "version": "1.0.0",
     "description": "Select any currency amount and instantly convert it to your preferred currency",
     "permissions": [
-        "storage",
-        "activeTab"
+        "storage"
     ],
     "host_permissions": [
         "https://api.exchangerate-api.com/*"

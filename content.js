@@ -64,18 +64,6 @@ try {
     console.log('Currency Converter: Could not add settings listener');
 }
 
-// Currency patterns for detection
-const CURRENCY_PATTERNS = {
-    USD: /\$ ?[\d,]+(?:\.\d+)?/g,
-    EUR: /€ ?[\d,]+(?:\.\d+)?/g,
-    GBP: /£ ?[\d,]+(?:\.\d+)?/g,
-    JPY: /¥ ?[\d,]+(?:\.\d+)?/g,
-    MXN: /MX\$? ?[\d,]+(?:\.\d+)?/gi,
-    BRL: /R\$ ?[\d,]+(?:\.\d+)?/g,
-    CAD: /C\$ ?[\d,]+(?:\.\d+)?/g,
-    AUD: /A\$ ?[\d,]+(?:\.\d+)?/g
-};
-
 // Symbol to currency mapping. Every entry in hasCurrencySymbol must appear here.
 // Multi-character symbols are listed before "$" so "MX$" is not read as USD.
 // DECISION: "kr" defaults to SEK. An adjacent ISO code overrides it
