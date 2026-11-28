@@ -66,31 +66,162 @@ try {
 
 // Currency patterns for detection
 const CURRENCY_PATTERNS = {
-    USD: /\$\s?[\d,]+\.?\d*/g,
-    EUR: /€\s?[\d,]+\.?\d*/g,
-    GBP: /£\s?[\d,]+\.?\d*/g,
-    JPY: /¥\s?[\d,]+\.?\d*/g,
-    MXN: /MX\$?\s?[\d,]+\.?\d*/gi,
-    BRL: /R\$\s?[\d,]+\.?\d*/g,
-    CAD: /C\$\s?[\d,]+\.?\d*/g,
-    AUD: /A\$\s?[\d,]+\.?\d*/g
+    USD: /\$ ?[\d,]+(?:\.\d+)?/g,
+    EUR: /€ ?[\d,]+(?:\.\d+)?/g,
+    GBP: /£ ?[\d,]+(?:\.\d+)?/g,
+    JPY: /¥ ?[\d,]+(?:\.\d+)?/g,
+    MXN: /MX\$? ?[\d,]+(?:\.\d+)?/gi,
+    BRL: /R\$ ?[\d,]+(?:\.\d+)?/g,
+    CAD: /C\$ ?[\d,]+(?:\.\d+)?/g,
+    AUD: /A\$ ?[\d,]+(?:\.\d+)?/g
 };
 
-// Symbol to currency mapping
+// Symbol to currency mapping. Every entry in hasCurrencySymbol must appear here.
+// Multi-character symbols are listed before "$" so "MX$" is not read as USD.
+// DECISION: "kr" defaults to SEK. An adjacent ISO code overrides it
+// ("100 kr NOK" is NOK, handled below). It never falls back to USD.
 const SYMBOL_TO_CURRENCY = {
-    '$': 'USD',
-    '€': 'EUR',
-    '£': 'GBP',
-    '¥': 'JPY',
     'MX$': 'MXN',
     'R$': 'BRL',
     'C$': 'CAD',
-    'A$': 'AUD'
+    'A$': 'AUD',
+    '€': 'EUR',
+    '£': 'GBP',
+    '¥': 'JPY',
+    '₹': 'INR',
+    '₽': 'RUB',
+    '₩': 'KRW',
+    '₪': 'ILS',
+    '฿': 'THB',
+    '₱': 'PHP',
+    'zł': 'PLN',
+    'kr': 'SEK',
+    '$': 'USD'
 };
 
-// Detect currency from text
+// Checked longest-first so "R$" is not read as "$".
+const SYMBOLS_LONGEST_FIRST = Object.entries(SYMBOL_TO_CURRENCY)
+    .sort((a, b) => b[0].length - a[0].length);
+
+// A lone separator plus exactly 3 digits is ambiguous. These supported
+// currencies use a comma as the decimal point, so "." + 3 digits is thousands
+// ("1.500 €" = 1500) and "," + 3 digits is a decimal ("1,500 €" = 1.5).
+// UYU, CZK, TRY, IDR, and VND are not in the extension. KWD, BHD, OMR, and
+// JOD (3 decimal places) are not supported either.
+const COMMA_DECIMAL_CURRENCIES = new Set([
+    'EUR', 'BRL', 'ARS', 'CLP', 'COP', 'PLN', 'SEK', 'NOK', 'DKK', 'RUB'
+]);
+
+// Uppercase ISO codes that may override a symbol. ALL and TOP are omitted on
+// purpose, so "$100 for ALL" and "$5 TOP" keep the symbol's currency.
+const SUPPORTED_CURRENCY_CODES = [
+    'USD', 'EUR', 'GBP', 'JPY', 'MXN', 'BRL', 'CAD', 'AUD', 'CHF', 'CNY',
+    'INR', 'KRW', 'RUB', 'ZAR', 'SGD', 'HKD', 'SEK', 'NOK', 'DKK', 'PLN',
+    'COP', 'ARS', 'CLP', 'PEN', 'ILS', 'THB', 'PHP'
+];
+
+// Selected text longer than this is no match and never reaches a regex.
+const MAX_SELECTION_LENGTH = 300;
+
+// One character class, no alternation. Every whitespace run becomes a single
+// ASCII space so later patterns only mention " ".
+function normalizeSelectionWhitespace(text) {
+    return text.replace(/[\s\u00A0\u202F]+/g, ' ');
+}
+
+// Keep a "." between digits, and a leading decimal point (directly followed
+// by a digit, not preceded by one): ".50" is 0.50. Drop every other "."
+// ("$100.", "ca. $5", "Wait... $5"). ".." between digits ("1..2") is not
+// a number. An ellipsis that is not between digits is just dropped.
+function dropPeriodsNotBetweenDigits(text) {
+    for (let i = 0; i < text.length - 1; i++) {
+        if (text[i] !== '.' || text[i + 1] !== '.') continue;
+        let start = i;
+        while (start > 0 && text[start - 1] === '.') start--;
+        let end = i + 1;
+        while (end + 1 < text.length && text[end + 1] === '.') end++;
+        const prevDigit = start > 0 && text[start - 1] >= '0' && text[start - 1] <= '9';
+        const nextDigit = end + 1 < text.length && text[end + 1] >= '0' && text[end + 1] <= '9';
+        if (prevDigit && nextDigit) return null;
+        i = end;
+    }
+
+    let out = '';
+    for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (ch !== '.') {
+            out += ch;
+            continue;
+        }
+        const nextDigit = i + 1 < text.length && text[i + 1] >= '0' && text[i + 1] <= '9';
+        if (nextDigit) out += ch;
+    }
+    return out;
+}
+
+// Symbols that may sit between an ISO code and its amount. Whitespace is
+// already an ASCII space. Each alternative starts with a different character,
+// so the * cannot re-split one run.
+const CODE_AMOUNT_GAP = '(?: |MX\\$|R\\$|C\\$|A\\$|zł|kr|[€£¥₹₽₩₪฿₱$])*';
+
+// "kr" and "zł" count only as whole tokens next to a number, never inside a word
+// ("okra", "kronor", "złoty") and never as a lone "kr" in prose.
+function isCurrencyTokenNextToNumber(text, token) {
+    const flags = token === 'kr' ? 'gi' : 'g';
+    const re = new RegExp('(^|[^A-Za-z])' + token + '([^A-Za-z]|$)', flags);
+    let match;
+    while ((match = re.exec(text)) !== null) {
+        const start = match.index + match[1].length;
+        const end = start + token.length;
+        const before = text.slice(0, start);
+        const after = text.slice(end);
+        if (/\d *$/.test(before) || /^ *\d/.test(after)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function matchesCurrencySymbol(text, symbol) {
+    if (symbol === 'kr' || symbol === 'zł') {
+        return isCurrencyTokenNextToNumber(text, symbol);
+    }
+    return text.includes(symbol);
+}
+
+// DECISION: an explicit uppercase 3-letter supported code next to the amount
+// wins over ANY symbol, including unambiguous ones ("$100 MXN", "MXN $100",
+// "MXN 100", "100 kr NOK", "€100 USD"). "$100 ABC" is not a supported code.
+function findAdjacentIsoCode(text) {
+    const pattern = new RegExp('\\b(' + SUPPORTED_CURRENCY_CODES.join('|') + ')\\b', 'g');
+    const beforeRe = new RegExp('\\d' + CODE_AMOUNT_GAP + '$', 'i');
+    const afterRe = new RegExp('^' + CODE_AMOUNT_GAP + '\\d', 'i');
+    let match;
+    while ((match = pattern.exec(text)) !== null) {
+        const start = match.index;
+        const end = start + match[1].length;
+        if (beforeRe.test(text.slice(0, start)) || afterRe.test(text.slice(end))) {
+            return match[1];
+        }
+    }
+    return null;
+}
+
+// Detect currency from text. Longer selections are no match: the default
+// source currency, with no regex.
 function detectCurrency(text) {
-    const cleanText = text.trim();
+    if (typeof text !== 'string' || text.length > MAX_SELECTION_LENGTH) {
+        return settings.sourceCurrency;
+    }
+    return detectCurrencyUncapped(text);
+}
+
+function detectCurrencyUncapped(text) {
+    if (typeof text !== 'string') return settings.sourceCurrency;
+    const cleanText = normalizeSelectionWhitespace(text).trim();
+
+    const isoCode = findAdjacentIsoCode(cleanText);
+    if (isoCode) return isoCode;
 
     // Check for specific currency prefixes first
     if (/^MX\$?/i.test(cleanText)) return 'MXN';
@@ -98,14 +229,10 @@ function detectCurrency(text) {
     if (/^C\$/i.test(cleanText)) return 'CAD';
     if (/^A\$/i.test(cleanText)) return 'AUD';
 
-    // Check for currency symbols
-    for (const [symbol, currency] of Object.entries(SYMBOL_TO_CURRENCY)) {
-        if (cleanText.includes(symbol)) return currency;
+    // Longer symbols first, so "R$" wins over "$".
+    for (const [symbol, currency] of SYMBOLS_LONGEST_FIRST) {
+        if (matchesCurrencySymbol(cleanText, symbol)) return currency;
     }
-
-    // Check for currency codes in text
-    const currencyCodeMatch = cleanText.match(/\b(USD|EUR|GBP|JPY|MXN|BRL|CAD|AUD|CHF|INR|KRW)\b/i);
-    if (currencyCodeMatch) return currencyCodeMatch[1].toUpperCase();
 
     // Check for written currency names
     if (/dollar|usd/i.test(cleanText)) return 'USD';
@@ -118,45 +245,99 @@ function detectCurrency(text) {
     return settings.sourceCurrency;
 }
 
-// Extract numeric value from text
-function extractAmount(text) {
-    // Remove currency symbols and clean up
-    const cleaned = text.replace(/[^\d.,]/g, '');
-
-    // Handle different number formats (1,234.56 or 1.234,56)
-    let normalized = cleaned;
-
-    // Count dots and commas
+// Turn a separator string into a plain decimal string, or null when it is malformed.
+// currency decides only the ambiguous case: one separator, exactly 3 digits,
+// and a non-zero integer part.
+function normalizeAmount(cleaned, currency) {
     const dots = (cleaned.match(/\./g) || []).length;
     const commas = (cleaned.match(/,/g) || []).length;
 
-    if (dots === 1 && commas === 0) {
-        // Standard format: 1234.56
-        normalized = cleaned;
-    } else if (commas === 1 && dots === 0) {
-        // European format: 1234,56
-        normalized = cleaned.replace(',', '.');
-    } else if (dots > 0 && commas > 0) {
-        // Mixed format - determine which is decimal separator
-        const lastDot = cleaned.lastIndexOf('.');
-        const lastComma = cleaned.lastIndexOf(',');
-
-        if (lastDot > lastComma) {
-            // Format: 1,234.56
-            normalized = cleaned.replace(/,/g, '');
-        } else {
-            // Format: 1.234,56
-            normalized = cleaned.replace(/\./g, '').replace(',', '.');
-        }
-    } else if (commas > 1) {
-        // Multiple commas as thousand separators: 1,234,567
-        normalized = cleaned.replace(/,/g, '');
-    } else if (dots > 1) {
-        // Multiple dots as thousand separators: 1.234.567
-        normalized = cleaned.replace(/\./g, '');
+    if (dots === 0 && commas === 0) {
+        return /^\d+$/.test(cleaned) ? cleaned : null;
     }
 
-    return parseFloat(normalized);
+    // When both separators appear, the last one is the decimal point.
+    if (dots > 0 && commas > 0) {
+        const lastDot = cleaned.lastIndexOf('.');
+        const lastComma = cleaned.lastIndexOf(',');
+        const normalized = lastDot > lastComma
+            ? cleaned.replace(/,/g, '')
+            : cleaned.replace(/\./g, '').replace(',', '.');
+        return /^\d+(\.\d+)?$/.test(normalized) ? normalized : null;
+    }
+
+    const separator = commas > 0 ? ',' : '.';
+    const parts = cleaned.split(separator);
+
+    if (parts.length === 2) {
+        const head = parts[0];
+        const tail = parts[1];
+        if (!/^\d+$/.test(tail)) return null;
+        // A leading decimal point has no integer digits (".50" → 0.50).
+        // A leading comma (",50") is not a number.
+        if (head === '') return separator === '.' ? '0.' + tail : null;
+        if (!/^\d+$/.test(head)) return null;
+        // A leading zero stays a decimal for either separator ("0.125", "0,500").
+        // 1-2 digits are a decimal ("12,50", "R$ 1,50"). 4+ digits after a
+        // single dot are a decimal ("12.3456"); 4+ after a comma are not a
+        // number. Exactly 3 digits with a non-zero integer part follows the
+        // currency: comma-decimal uses "." as thousands and "," as the decimal
+        // ("1.500 €" = 1500, "1,500 €" = 1.5). Everyone else does the reverse
+        // ("$1.500" = 1.5, "$1,500" = 1500). Two or more dots are grouping,
+        // handled below ("1.500.000").
+        const commaDecimal = COMMA_DECIMAL_CURRENCIES.has(currency);
+        if (/^0+$/.test(head)) return '0.' + tail;
+        if (separator === '.') {
+            if (tail.length === 3 && commaDecimal) return head + tail;
+            return head + '.' + tail;
+        }
+        if (tail.length <= 2 || (tail.length === 3 && commaDecimal)) return head + '.' + tail;
+        if (tail.length === 3) return head + tail;
+        return null;
+    }
+
+    // Western thousands: every group after the first is 3 digits ("1,234,567").
+    // Indian grouping: groups of 2 digits before a final group of 3 ("1,23,456").
+    // "1,2,3" and "1..2" are not a number.
+    if (!/^\d+$/.test(parts[0])) return null;
+    const groups = parts.slice(1);
+    const western = groups.every((part) => part.length === 3);
+    const indian = groups[groups.length - 1].length === 3
+        && groups.slice(0, -1).every((part) => part.length === 2);
+    if (!western && !indian) return null;
+    return parts.join('');
+}
+
+// Extract numeric value from text. Returns a finite number, or null for no match.
+// Never returns NaN or Infinity. Selections over 300 characters are no match.
+function extractAmount(text) {
+    if (typeof text !== 'string' || text.length > MAX_SELECTION_LENGTH) return null;
+    return extractAmountUncapped(text);
+}
+
+function extractAmountUncapped(text) {
+    try {
+        if (typeof text !== 'string') return null;
+
+        const folded = dropPeriodsNotBetweenDigits(normalizeSelectionWhitespace(text));
+        if (folded == null) return null;
+
+        // Space, NBSP (U+00A0) and narrow NBSP (U+202F) are thousands separators.
+        // Whitespace is already a single ASCII space.
+        let cleaned = folded.replace(/[^\d., ]/g, '').trim();
+        if (!cleaned) return null;
+
+        cleaned = cleaned.replace(/(\d) (?=\d{3}(?!\d))/g, '$1');
+        if (cleaned.indexOf(' ') !== -1) return null;
+
+        const normalized = normalizeAmount(cleaned, detectCurrencyUncapped(text));
+        if (normalized == null) return null;
+
+        const value = Number(normalized);
+        return Number.isFinite(value) ? value : null;
+    } catch (e) {
+        return null;
+    }
 }
 
 // Create tooltip element
@@ -286,14 +467,22 @@ function formatCurrency(amount, currency) {
     }).format(amount);
 }
 
-// Check if text contains a currency symbol
+// Check if text contains a currency symbol. A too-long selection does not.
 function hasCurrencySymbol(text) {
-    const symbols = ['$', '€', '£', '¥', '₹', '₽', '₩', '₪', '฿', '₱', 'zł', 'kr'];
-    const currencyCodes = /\b(USD|EUR|GBP|JPY|MXN|CAD|AUD|CHF|CNY|INR|BRL|KRW)\b/i;
+    if (typeof text !== 'string' || text.length > MAX_SELECTION_LENGTH) return false;
+    return hasCurrencySymbolUncapped(text);
+}
 
-    // Check for currency symbols
+function hasCurrencySymbolUncapped(text) {
+    if (typeof text !== 'string') return false;
+    text = normalizeSelectionWhitespace(text);
+    const symbols = ['$', '€', '£', '¥', '₹', '₽', '₩', '₪', '฿', '₱', 'zł', 'kr'];
+    // Uppercase supported codes only, at word boundaries.
+    const currencyCodes = new RegExp('\\b(' + SUPPORTED_CURRENCY_CODES.join('|') + ')\\b');
+
+    // Check for currency symbols. "kr" and "zł" must be tokens next to a number.
     for (const symbol of symbols) {
-        if (text.includes(symbol)) return true;
+        if (matchesCurrencySymbol(text, symbol)) return true;
     }
 
     // Check for currency codes
@@ -310,7 +499,7 @@ function handleSelection(event) {
     const selection = window.getSelection();
     const selectedText = selection.toString().trim();
 
-    if (!selectedText) {
+    if (!selectedText || selectedText.length > MAX_SELECTION_LENGTH) {
         hideTooltip();
         return;
     }
