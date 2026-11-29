@@ -19,11 +19,39 @@ const EUR_PER = {
 };
 const USD_PER_EUR = 2;
 
-function money(amount) {
+function readableNumber(amount) {
   return new Intl.NumberFormat('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(amount);
+}
+
+// Tooltip display follows formatCurrency: USD stays a decimal string, and other
+// real currencies use Intl currency style. The ISO code is still appended.
+function tooltipAmount(amount, currency) {
+  if (currency === 'USD') {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: 'USD',
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).formatToParts(amount)
+      .filter((part) => part.type !== 'currency' && part.type !== 'literal')
+      .map((part) => part.value)
+      .join('');
+  }
+  if (currency === 'JPY') {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: 'JPY',
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 0,
+    }).format(amount);
+  }
+  if (/^[A-Z]{3}$/.test(currency) && Intl.supportedValuesOf('currency').includes(currency)) {
+    return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(amount);
+  }
+  return `${readableNumber(amount)} ${currency}`;
 }
 
 function ratesFor(base) {
@@ -79,8 +107,8 @@ function shownTooltip() {
 
 async function expectConversion(id, amount, currency, target) {
   const rate = currency === 'EUR' ? USD_PER_EUR : EUR_PER[currency];
-  const original = `${money(amount)} ${currency}`;
-  const converted = `${money(amount * rate)} ${target}`;
+  const original = `${tooltipAmount(amount, currency)} ${currency}`;
+  const converted = `${tooltipAmount(amount * rate, target)} ${target}`;
   await selectSpan(id);
   // The previous tooltip stays up until the debounced handler replaces it.
   await expect.poll(async () => (await shownTooltip())?.original ?? '', { timeout: 6000 }).toBe(original);

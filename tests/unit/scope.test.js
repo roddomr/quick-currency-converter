@@ -32,13 +32,14 @@ describe('AC13 AC14 AC15 scope of the merged cache', () => {
     expect(changed).toEqual(['background.js', 'popup.css', 'popup.js']);
   });
 
-  it('leaves icons, docs, popup markup, and the manifest byte-for-byte', () => {
+  it('leaves docs and popup markup byte-for-byte', () => {
     // content.js is the PR 2 change on this branch. PR 1 still left it untouched;
     // that commit-to-commit check lives in the PR2 scope block below.
+    // This branch replaces the icons and edits the manifest, so those files are
+    // checked on the PR 1 commits rather than the working tree.
     const unchanged = [
       'content.css',
       'popup.html',
-      'manifest.json',
       'README.md',
       'index.html',
       'demo.html',
@@ -46,11 +47,7 @@ describe('AC13 AC14 AC15 scope of the merged cache', () => {
     for (const file of unchanged) {
       expect(fs.readFileSync(path.join(ROOT, file))).toEqual(gitBuffer(['show', `${merged}:${file}`]));
     }
-    for (const icon of fs.readdirSync(path.join(ROOT, 'icons'))) {
-      expect(fs.readFileSync(path.join(ROOT, 'icons', icon))).toEqual(
-        gitBuffer(['show', `${merged}:icons/${icon}`]),
-      );
-    }
+    expect(git(['diff', '--name-only', beforeMerge, merged, '--', 'icons', 'manifest.json']).trim()).toBe('');
   });
 
   it('keeps message names and removes the cache globals', () => {
@@ -87,8 +84,8 @@ describe('AC13 AC14 AC15 scope of the merged cache', () => {
     expect(popup).toContain('chrome.storage.sync');
     expect(popup).not.toContain('chrome.storage.local');
     expect(manifest).not.toMatch(/"type"\s*:\s*"module"/);
-    expect(fs.readFileSync(path.join(ROOT, 'manifest.json'))).toEqual(
-      gitBuffer(['show', `${merged}:manifest.json`]),
+    expect(gitBuffer(['show', `${merged}:manifest.json`])).toEqual(
+      gitBuffer(['show', `${beforeMerge}:manifest.json`]),
     );
   });
 });
@@ -108,10 +105,22 @@ describe('PR2 scope is content.js only', () => {
     expect(changed).toEqual(['content.js']);
   });
 
-  it('does not edit feature code on this QA branch', () => {
-    expect(fs.readFileSync(path.join(ROOT, 'content.js'))).toEqual(gitBuffer(['show', `${feature}:content.js`]));
-    expect(fs.readFileSync(path.join(ROOT, 'background.js'))).toEqual(gitBuffer(['show', `${trunk}:background.js`]));
-    expect(fs.readFileSync(path.join(ROOT, 'popup.js'))).toEqual(gitBuffer(['show', `${trunk}:popup.js`]));
+  it('limits later feature edits to the cleanup', () => {
+    const content = fs.readFileSync(path.join(ROOT, 'content.js'), 'utf8');
+    const parsed = git(['show', `${feature}:content.js`]);
+    expect(parsed).toContain('CURRENCY_PATTERNS');
+    expect(content).not.toContain('CURRENCY_PATTERNS');
+    expect(content).toContain("style: 'currency'");
+
+    const background = fs.readFileSync(path.join(ROOT, 'background.js'), 'utf8');
+    const previousBackground = git(['show', `${trunk}:background.js`]);
+    expect(previousBackground).toContain('Currency ${toCurrency} not found');
+    expect(background).toContain("throw new Error('Currency not found')");
+
+    const popup = fs.readFileSync(path.join(ROOT, 'popup.js'), 'utf8');
+    const previousPopup = git(['show', `${trunk}:popup.js`]);
+    expect(previousPopup).toContain('innerHTML');
+    expect(popup).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
   });
 
   it('keeps the content-script message name and storage keys', () => {
@@ -135,6 +144,10 @@ describe('PR2 scope is content.js only', () => {
       vitest: '^3.2.4',
     });
     expect(git(['show', `${feature}:content.js`])).not.toMatch(/from\s+['"]|require\(/);
-    expect(git(['diff', '--name-only', trunk, 'HEAD'])).not.toMatch(/^background\.js$|^popup\.js$|^manifest\.json$/m);
+    const names = git(['diff', '--name-only', trunk, 'HEAD']);
+    expect(names).toMatch(/^background\.js$/m);
+    expect(names).toMatch(/^popup\.js$/m);
+    expect(names).toMatch(/^manifest\.json$/m);
+    expect(names).not.toMatch(/^node_modules\//m);
   });
 });

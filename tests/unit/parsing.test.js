@@ -366,9 +366,9 @@ describe('boundaries called out for this review', () => {
     }
   });
 
-  it('CURRENCY_PATTERNS is defined once and never read', () => {
+  it('CURRENCY_PATTERNS has no references', () => {
     const uses = contentSource().split('CURRENCY_PATTERNS').length - 1;
-    expect(uses).toBe(1);
+    expect(uses).toBe(0);
   });
 });
 
@@ -787,6 +787,6 @@ describe('message names in the working tree', () => {
     const actions = [...contentSource().matchAll(/action:\s*'([^']+)'/g)].map((match) => match[1]);
     expect(actions).toEqual(['convert']);
     const background = fs.readFileSync(path.join(ROOT, 'background.js'), 'utf8');
-    expect(background).toContain("request.action === 'convert'");
+    expect(background).toContain("action === 'convert'");
   });
 });

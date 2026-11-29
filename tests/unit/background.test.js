@@ -423,7 +423,7 @@ describe('AC12 conversion numbers match main for valid inputs', () => {
     });
     main.network.setHandler(ratesFor);
 
-    await expect(feature.api.convertCurrency(10, 'USD', 'XYZ')).rejects.toThrow('Currency XYZ not found');
+    await expect(feature.api.convertCurrency(10, 'USD', 'XYZ')).rejects.toThrow('Currency not found');
     await expect(main.api.convertCurrency(10, 'USD', 'XYZ')).rejects.toThrow('Currency XYZ not found');
     expect(feature.api.CURRENCY_SYMBOLS).toEqual(main.api.CURRENCY_SYMBOLS);
 
@@ -459,7 +459,7 @@ describe('messages and stale convert path', () => {
       to: 'NOPE\n    at requestRates (background.js:61:11)',
     });
     expect(response.success).toBe(false);
-    expect(response.error).toBe('Could not load exchange rates. Try again.');
+    expect(response.error).toBe('Invalid currency');
     expect(response.error).not.toMatch(/background\.js|\n/);
   });
 

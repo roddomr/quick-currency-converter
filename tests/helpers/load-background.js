@@ -62,6 +62,7 @@ export function createMemoryStorage({ local = {}, sync = {} } = {}) {
       sync: makeArea(syncStore, syncCalls),
     },
     runtime: {
+      id: 'qa-extension',
       onMessage: {
         listeners: [],
         addListener(fn) {
@@ -210,7 +211,7 @@ export function dispatchMessage(chrome, request) {
       if (!settled) reject(new Error(`no response for ${request && request.action}`));
     }, 1000);
     try {
-      const keep = listener(request, {}, (response) => {
+      const keep = listener(request, { id: chrome.runtime.id }, (response) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
