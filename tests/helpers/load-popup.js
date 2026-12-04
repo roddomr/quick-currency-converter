@@ -9,7 +9,7 @@ export async function flush() {
   }
 }
 
-export async function loadPopup({ storage, handleMessage, syncSeed } = {}) {
+export async function loadPopup({ storage, handleMessage, syncSeed, source, beforeScript } = {}) {
   const html = fs
     .readFileSync(path.join(ROOT, 'popup.html'), 'utf8')
     .replace('<script src="popup.js"></script>', '');
@@ -79,8 +79,9 @@ export async function loadPopup({ storage, handleMessage, syncSeed } = {}) {
   };
 
   window.chrome = chrome;
+  beforeScript?.(window);
   const script = window.document.createElement('script');
-  script.textContent = fs.readFileSync(path.join(ROOT, 'popup.js'), 'utf8');
+  script.textContent = source ?? fs.readFileSync(path.join(ROOT, 'popup.js'), 'utf8');
   // Insert while the document is still loading so the natural DOMContentLoaded
   // runs init once. Dispatching it again would fetch rates twice.
   window.document.body.appendChild(script);

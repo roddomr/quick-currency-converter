@@ -54,7 +54,7 @@ function sandbox() {
 }
 
 function exportNames(source) {
-  return ['extractAmount', 'detectCurrency', 'hasCurrencySymbol', 'handleSelection', 'SYMBOL_TO_CURRENCY', 'settings']
+  return ['extractAmount', 'detectCurrency', 'hasCurrencySymbol', 'formatCurrency', 'handleSelection', 'SYMBOL_TO_CURRENCY', 'settings']
     .concat(['normalizeAmount', 'SUPPORTED_CURRENCY_CODES', 'findAdjacentIsoCode'])
     .filter((name) => new RegExp(`\\b(?:function|const|let)\\s+${name}\\b`).test(source));
 }

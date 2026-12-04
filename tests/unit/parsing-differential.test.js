@@ -17,6 +17,10 @@ const at4b79 = loadContentSource(execFileSync('git', ['show', '4b79f89b47d52d751
   cwd: ROOT,
   encoding: 'utf8',
 }));
+const at734 = loadContentSource(execFileSync('git', ['show', '734056f5c77c3d5cbc9d35db4b65dcbee79a66ec:content.js'], {
+  cwd: ROOT,
+  encoding: 'utf8',
+}));
 
 function signature(api, text) {
   let amount;
@@ -1087,5 +1091,22 @@ describe('differential versus 4b79f89', () => {
   "RUB 1,500",
   "NOK 1,500"
 ]);
+  });
+});
+
+describe('parsing versus 734056f', () => {
+  const texts = [...new Set([
+    ...rows.map(([text]) => text),
+    ...sincePrevious.map(([text]) => text),
+    ...since4b79.map(([text]) => text),
+    null,
+    undefined,
+  ])];
+
+  it('matches extract, currency, and symbol on the full catalog', () => {
+    const diffs = texts
+      .filter((text) => signature(at734, text) !== signature(pr, text))
+      .map((text) => ({ text, main: signature(at734, text), branch: signature(pr, text) }));
+    expect(diffs).toEqual([]);
   });
 });

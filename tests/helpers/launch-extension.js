@@ -77,6 +77,7 @@ export async function launchExtension() {
       browserContext = await chromium.launchPersistentContext(dir, {
         // Chrome for Testing (Playwright's Chromium). Branded Chrome ignores --load-extension.
         headless: false,
+        ignoreHTTPSErrors: true,
         ignoreDefaultArgs: ['--disable-extensions'],
         args: attempt.args,
         viewport: { width: 420, height: 760 },
