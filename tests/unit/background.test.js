@@ -463,6 +463,21 @@ describe('messages and stale convert path', () => {
     expect(response.error).not.toMatch(/background\.js|\n/);
   });
 
+  it('rejects untrusted senders with Unauthorized and no fetch or storage write', async () => {
+    const bg = boot();
+    const request = { action: 'convert', amount: 100, from: 'USD', to: 'MXN' };
+
+    for (const sender of [{}, { id: 'other-extension' }]) {
+      const response = await bg.dispatch(request, sender);
+      expect(response).toEqual({ success: false, error: 'Unauthorized' });
+    }
+
+    expect(bg.network.calls).toHaveLength(0);
+    expect(bg.localCalls.set).toBe(0);
+    expect(bg.syncCalls.set).toBe(0);
+    expect(bg.localStore).toEqual({});
+  });
+
   it('convert returns an error when a refresh of an expired entry fails', async () => {
     const bg = boot();
     bg.localStore['rates:USD'] = {

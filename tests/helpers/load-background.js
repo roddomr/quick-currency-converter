@@ -196,22 +196,23 @@ export function loadBackground({
     api: context.__api,
     context,
     errors,
-    dispatch(request) {
-      return dispatchMessage(chrome, request);
+    dispatch(request, sender) {
+      return dispatchMessage(chrome, request, sender);
     },
   };
 }
 
-export function dispatchMessage(chrome, request) {
+export function dispatchMessage(chrome, request, sender) {
   const listener = chrome.runtime.onMessage.listeners.at(-1);
   if (!listener) return Promise.reject(new Error('background listener was not registered'));
+  const from = sender === undefined ? { id: chrome.runtime.id } : sender;
   return new Promise((resolve, reject) => {
     let settled = false;
     const timer = setTimeout(() => {
       if (!settled) reject(new Error(`no response for ${request && request.action}`));
     }, 1000);
     try {
-      const keep = listener(request, { id: chrome.runtime.id }, (response) => {
+      const keep = listener(request, from, (response) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
