@@ -64,18 +64,6 @@ try {
     console.log('Currency Converter: Could not add settings listener');
 }
 
-// Currency patterns for detection
-const CURRENCY_PATTERNS = {
-    USD: /\$ ?[\d,]+(?:\.\d+)?/g,
-    EUR: /€ ?[\d,]+(?:\.\d+)?/g,
-    GBP: /£ ?[\d,]+(?:\.\d+)?/g,
-    JPY: /¥ ?[\d,]+(?:\.\d+)?/g,
-    MXN: /MX\$? ?[\d,]+(?:\.\d+)?/gi,
-    BRL: /R\$ ?[\d,]+(?:\.\d+)?/g,
-    CAD: /C\$ ?[\d,]+(?:\.\d+)?/g,
-    AUD: /A\$ ?[\d,]+(?:\.\d+)?/g
-};
-
 // Symbol to currency mapping. Every entry in hasCurrencySymbol must appear here.
 // Multi-character symbols are listed before "$" so "MX$" is not read as USD.
 // DECISION: "kr" defaults to SEK. An adjacent ISO code overrides it
@@ -458,13 +446,52 @@ function showError(message) {
     error.textContent = `❌ ${message}`;
 }
 
-// Format currency with proper locale
-function formatCurrency(amount, currency) {
+// Format a finite amount for the tooltip. USD stays the historical decimal
+// string. Other real currencies use Intl currency style. Unusual or invalid
+// codes fall back to a readable number plus the code, and never throw.
+function readableNumber(amount) {
     return new Intl.NumberFormat('en-US', {
-        style: 'decimal',
         minimumFractionDigits: 2,
         maximumFractionDigits: 2
     }).format(amount);
+}
+
+function formatCurrency(amount, currency) {
+    if (typeof amount !== 'number' || !Number.isFinite(amount)) {
+        return '--';
+    }
+
+    const code = typeof currency === 'string' ? currency.trim().toUpperCase() : '';
+
+    if (code === 'USD') {
+        return new Intl.NumberFormat('en-US', {
+            style: 'currency',
+            currency: 'USD',
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2
+        }).formatToParts(amount)
+            .filter((part) => part.type !== 'currency' && part.type !== 'literal')
+            .map((part) => part.value)
+            .join('');
+    }
+
+    if (code === 'JPY') {
+        return new Intl.NumberFormat('en-US', {
+            style: 'currency',
+            currency: 'JPY',
+            minimumFractionDigits: 0,
+            maximumFractionDigits: 0
+        }).format(amount);
+    }
+
+    if (/^[A-Z]{3}$/.test(code) && Intl.supportedValuesOf('currency').includes(code)) {
+        return new Intl.NumberFormat('en-US', {
+            style: 'currency',
+            currency: code
+        }).format(amount);
+    }
+
+    return code ? `${readableNumber(amount)} ${code}` : readableNumber(amount);
 }
 
 // Check if text contains a currency symbol. A too-long selection does not.

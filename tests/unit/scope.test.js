@@ -12,6 +12,20 @@ function gitBuffer(args) {
   return execFileSync('git', args, { cwd: ROOT });
 }
 
+const autocrlf = (() => {
+  try {
+    return git(['config', '--bool', 'core.autocrlf']).trim() === 'true';
+  } catch {
+    return false;
+  }
+})();
+
+function readWorkingTree(file) {
+  const buf = fs.readFileSync(path.join(ROOT, file));
+  if (!autocrlf) return buf;
+  return Buffer.from(buf.toString('utf8').replace(/\r\n/g, '\n'), 'utf8');
+}
+
 function actions(source) {
   return [...source.matchAll(/action === '([^']+)'/g)].map((match) => match[1]);
 }
@@ -32,25 +46,22 @@ describe('AC13 AC14 AC15 scope of the merged cache', () => {
     expect(changed).toEqual(['background.js', 'popup.css', 'popup.js']);
   });
 
-  it('leaves icons, docs, popup markup, and the manifest byte-for-byte', () => {
+  it('leaves docs and popup markup byte-for-byte', () => {
     // content.js is the PR 2 change on this branch. PR 1 still left it untouched;
     // that commit-to-commit check lives in the PR2 scope block below.
+    // This branch replaces the icons and edits the manifest, so those files are
+    // checked on the PR 1 commits rather than the working tree.
     const unchanged = [
       'content.css',
       'popup.html',
-      'manifest.json',
       'README.md',
       'index.html',
       'demo.html',
     ];
     for (const file of unchanged) {
-      expect(fs.readFileSync(path.join(ROOT, file))).toEqual(gitBuffer(['show', `${merged}:${file}`]));
+      expect(readWorkingTree(file)).toEqual(gitBuffer(['show', `${merged}:${file}`]));
     }
-    for (const icon of fs.readdirSync(path.join(ROOT, 'icons'))) {
-      expect(fs.readFileSync(path.join(ROOT, 'icons', icon))).toEqual(
-        gitBuffer(['show', `${merged}:icons/${icon}`]),
-      );
-    }
+    expect(git(['diff', '--name-only', beforeMerge, merged, '--', 'icons', 'manifest.json']).trim()).toBe('');
   });
 
   it('keeps message names and removes the cache globals', () => {
@@ -87,8 +98,8 @@ describe('AC13 AC14 AC15 scope of the merged cache', () => {
     expect(popup).toContain('chrome.storage.sync');
     expect(popup).not.toContain('chrome.storage.local');
     expect(manifest).not.toMatch(/"type"\s*:\s*"module"/);
-    expect(fs.readFileSync(path.join(ROOT, 'manifest.json'))).toEqual(
-      gitBuffer(['show', `${merged}:manifest.json`]),
+    expect(gitBuffer(['show', `${merged}:manifest.json`])).toEqual(
+      gitBuffer(['show', `${beforeMerge}:manifest.json`]),
     );
   });
 });
@@ -97,6 +108,29 @@ describe('AC13 AC14 AC15 scope of the merged cache', () => {
 // commits are the merge and the main parent. Branch names would move.
 const feature = '734056f5c77c3d5cbc9d35db4b65dcbee79a66ec';
 const trunk = '05e12bd514f6b7b590797a1649c52ba51156bbe6';
+const branchBase = '23f2045fe9f507b2f41a13bfb3ebc25027289b74';
+const cleanupBase = 'b59290456403d98ad8ad94a0032289803fa0844e';
+const allowedChangedPaths = [
+  '.github/workflows/test.yml',
+  'background.js',
+  'content.js',
+  'icons/icon128.png',
+  'icons/icon128.svg',
+  'icons/icon16.png',
+  'icons/icon16.svg',
+  'icons/icon32.png',
+  'icons/icon48.png',
+  'icons/icon48.svg',
+  'manifest.json',
+  'package.json',
+  'popup.js',
+  'tests/e2e/parsing.spec.js',
+  'tests/helpers/load-background.js',
+  'tests/parsing-timing.test.cjs',
+  'tests/unit/background.test.js',
+  'tests/unit/parsing.test.js',
+  'tests/unit/scope.test.js',
+].sort();
 
 describe('PR2 scope is content.js only', () => {
   it('the merged parsing commit differs from the previous main only in content.js', () => {
@@ -108,10 +142,28 @@ describe('PR2 scope is content.js only', () => {
     expect(changed).toEqual(['content.js']);
   });
 
-  it('does not edit feature code on this QA branch', () => {
-    expect(fs.readFileSync(path.join(ROOT, 'content.js'))).toEqual(gitBuffer(['show', `${feature}:content.js`]));
-    expect(fs.readFileSync(path.join(ROOT, 'background.js'))).toEqual(gitBuffer(['show', `${trunk}:background.js`]));
-    expect(fs.readFileSync(path.join(ROOT, 'popup.js'))).toEqual(gitBuffer(['show', `${trunk}:popup.js`]));
+  it('limits later feature edits to the cleanup', () => {
+    for (const file of ['content.js', 'background.js', 'popup.js']) {
+      expect(readWorkingTree(file)).toEqual(gitBuffer(['show', `${cleanupBase}:${file}`]));
+    }
+
+    const content = fs.readFileSync(path.join(ROOT, 'content.js'), 'utf8');
+    const parsed = git(['show', `${feature}:content.js`]);
+    expect(parsed).toContain('CURRENCY_PATTERNS');
+    expect(content.match(/CURRENCY_PATTERNS/g) ?? []).toHaveLength(0);
+    expect(content).toContain("style: 'currency'");
+
+    const background = fs.readFileSync(path.join(ROOT, 'background.js'), 'utf8');
+    const previousBackground = git(['show', `${trunk}:background.js`]);
+    expect(previousBackground).toContain('Currency ${toCurrency} not found');
+    expect(background).toContain("throw new Error('Currency not found')");
+    expect(background).toContain("'Invalid currency'");
+    expect(background).toContain("action === 'convert'");
+
+    const popup = fs.readFileSync(path.join(ROOT, 'popup.js'), 'utf8');
+    const previousPopup = git(['show', `${trunk}:popup.js`]);
+    expect(previousPopup).toContain('innerHTML');
+    expect(popup).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
   });
 
   it('keeps the content-script message name and storage keys', () => {
@@ -135,6 +187,18 @@ describe('PR2 scope is content.js only', () => {
       vitest: '^3.2.4',
     });
     expect(git(['show', `${feature}:content.js`])).not.toMatch(/from\s+['"]|require\(/);
-    expect(git(['diff', '--name-only', trunk, 'HEAD'])).not.toMatch(/^background\.js$|^popup\.js$|^manifest\.json$/m);
+
+    const committedChanged = git(['diff', '--name-only', `${branchBase}..HEAD`])
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .sort();
+    expect(committedChanged).toEqual(allowedChangedPaths);
+
+    const workingTreeChanged = [...new Set([
+      ...git(['diff', '--name-only', branchBase]).trim().split(/\r?\n/).filter(Boolean),
+      ...git(['ls-files', '--others', '--exclude-standard']).trim().split(/\r?\n/).filter(Boolean),
+    ])].sort();
+    expect(workingTreeChanged).toEqual(allowedChangedPaths);
   });
 });

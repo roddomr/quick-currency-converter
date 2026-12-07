@@ -4,8 +4,7 @@
     "version": "1.0.0",
     "description": "Select any currency amount and instantly convert it to your preferred currency",
     "permissions": [
-        "storage",
-        "activeTab"
+        "storage"
     ],
     "host_permissions": [
         "https://api.exchangerate-api.com/*"
@@ -13,15 +12,17 @@
     "action": {
         "default_popup": "popup.html",
         "default_icon": {
-            "16": "icons/icon16.svg",
-            "48": "icons/icon48.svg",
-            "128": "icons/icon128.svg"
+            "16": "icons/icon16.png",
+            "32": "icons/icon32.png",
+            "48": "icons/icon48.png",
+            "128": "icons/icon128.png"
         }
     },
     "icons": {
-        "16": "icons/icon16.svg",
-        "48": "icons/icon48.svg",
-        "128": "icons/icon128.svg"
+        "16": "icons/icon16.png",
+        "32": "icons/icon32.png",
+        "48": "icons/icon48.png",
+        "128": "icons/icon128.png"
     },
     "content_scripts": [
         {
@@ -38,5 +39,8 @@
     ],
     "background": {
         "service_worker": "background.js"
+    },
+    "content_security_policy": {
+        "extension_pages": "script-src 'self'; object-src 'self'"
     }
 }

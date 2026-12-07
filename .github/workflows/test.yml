@@ -20,6 +20,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - run: npm run test:timing
       - run: npx playwright install --with-deps chromium
       - run: sudo apt-get install -y xvfb
       - run: xvfb-run -a npm run test:e2e

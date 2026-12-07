@@ -110,9 +110,14 @@ async function convertCurrency(amount, fromCurrency, toCurrency) {
   if (stale) {
     throw new Error('Rates are out of date and could not be refreshed. Try again later.');
   }
-  if (!rates[toCurrency]) throw new Error(`Currency ${toCurrency} not found`);
+  const rate = Object.hasOwn(rates, toCurrency) ? rates[toCurrency] : undefined;
+  if (typeof rate !== 'number' || !Number.isFinite(rate)) {
+    throw new Error('Currency not found');
+  }
 
-  return amount * rates[toCurrency];
+  const result = amount * rate;
+  if (!Number.isFinite(result)) throw new Error('Invalid amount');
+  return result;
 }
 
 function sendRates(result) {
@@ -126,21 +131,59 @@ function sendFailure(error) {
   return { success: false, error: message };
 }
 
+// Message type is request.action. Anything else is ignored, as before:
+// no reply, no fetch, and no storage write.
+const MESSAGE_ACTIONS = ['convert', 'getSymbols', 'getRates', 'forceRefresh'];
+
+function isTrustedSender(sender) {
+  return !!sender && typeof sender.id === 'string' && sender.id === chrome.runtime.id;
+}
+
+// Non-negative amounts must be finite and below 1e15. A negative number is
+// still multiplied by the rate. convertCurrency rejects a non-finite product.
+function isAllowedAmount(amount) {
+  if (typeof amount !== 'number' || !Number.isFinite(amount)) return false;
+  if (amount < 0) return true;
+  return amount < 1e15;
+}
+
+function rejectMessage(sendResponse, error) {
+  sendResponse({ success: false, error });
+}
+
 // Listen for messages from content script
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-  if (request.action === 'convert') {
+  const action = request && typeof request === 'object' ? request.action : undefined;
+  if (!MESSAGE_ACTIONS.includes(action)) return;
+
+  if (!isTrustedSender(sender)) {
+    rejectMessage(sendResponse, 'Unauthorized');
+    return;
+  }
+
+  if (action === 'convert') {
+    if (!isAllowedAmount(request.amount)) {
+      rejectMessage(sendResponse, 'Invalid amount');
+      return;
+    }
+    if (typeof request.from !== 'string' || !BASE_PATTERN.test(request.from) ||
+        typeof request.to !== 'string' || !BASE_PATTERN.test(request.to)) {
+      rejectMessage(sendResponse, 'Invalid currency');
+      return;
+    }
+
     convertCurrency(request.amount, request.from, request.to)
       .then(result => sendResponse({ success: true, result }))
       .catch(error => sendResponse(sendFailure(error)));
     return true; // Keep channel open for async response
   }
 
-  if (request.action === 'getSymbols') {
+  if (action === 'getSymbols') {
     sendResponse({ symbols: CURRENCY_SYMBOLS });
     return true;
   }
 
-  if (request.action === 'getRates') {
+  if (action === 'getRates') {
     fetchRates(request.base)
       .then(result => sendResponse(sendRates(result)))
       .catch(error => sendResponse(sendFailure(error)));
@@ -148,7 +191,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
 
   // Force refresh — refetch this base only; other bases stay as they are.
-  if (request.action === 'forceRefresh') {
+  if (action === 'forceRefresh') {
     fetchRates(request.base, { force: true })
       .then(result => sendResponse(sendRates(result)))
       .catch(error => sendResponse(sendFailure(error)));

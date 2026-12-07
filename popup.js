@@ -76,7 +76,7 @@ function populateCurrencySelects() {
     ];
 
     selects.forEach(select => {
-        select.innerHTML = '';
+        select.replaceChildren();
         Object.entries(CURRENCIES).forEach(([code, data]) => {
             const option = document.createElement('option');
             option.value = code;
@@ -120,7 +120,7 @@ function readableRatesError(response, runtimeError) {
 function showRatesError(message) {
     ratesError = message || 'Could not load exchange rates. Try again.';
     currentRates = {};
-    elements.ratesGrid.innerHTML = '';
+    elements.ratesGrid.replaceChildren();
     elements.ratesUpdated.textContent = 'Rates unavailable';
     elements.resultBox.classList.add('has-error');
     elements.resultAmount.textContent = ratesError;
@@ -183,7 +183,7 @@ async function forceRefreshRates() {
 // Update popular rates grid
 function updateRatesGrid() {
     const baseCurrency = elements.fromCurrency.value;
-    elements.ratesGrid.innerHTML = '';
+    elements.ratesGrid.replaceChildren();
 
     POPULAR_RATES.forEach(currency => {
         if (currency === baseCurrency) return;
@@ -193,10 +193,16 @@ function updateRatesGrid() {
 
         const card = document.createElement('div');
         card.className = 'rate-card';
-        card.innerHTML = `
-      <span class="rate-currency">${CURRENCIES[currency].flag} ${currency}</span>
-      <span class="rate-value">${rate.toFixed(4)}</span>
-    `;
+
+        const currencyLabel = document.createElement('span');
+        currencyLabel.className = 'rate-currency';
+        currencyLabel.textContent = `${CURRENCIES[currency].flag} ${currency}`;
+
+        const valueLabel = document.createElement('span');
+        valueLabel.className = 'rate-value';
+        valueLabel.textContent = rate.toFixed(4);
+
+        card.append(currencyLabel, valueLabel);
         elements.ratesGrid.appendChild(card);
     });
 }
@@ -295,18 +301,32 @@ function saveSettings() {
     chrome.storage.sync.set({ sourceCurrency, targetCurrency }, () => {
         // Visual feedback
         const btn = elements.saveSettings;
-        const originalText = btn.innerHTML;
-        btn.innerHTML = `
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-        <polyline points="20 6 9 17 4 12"/>
-      </svg>
-      Saved!
-    `;
+        const previous = Array.from(btn.childNodes).map((node) => node.cloneNode(true));
+        btn.replaceChildren(savedCheckIcon(), document.createTextNode('Saved!'));
         btn.style.background = 'linear-gradient(135deg, #10b981 0%, #059669 100%)';
 
         setTimeout(() => {
-            btn.innerHTML = originalText;
+            btn.replaceChildren(...previous);
             btn.style.background = '';
         }, 2000);
     });
+}
+
+function svgEl(name, attrs) {
+    const el = document.createElementNS('http://www.w3.org/2000/svg', name);
+    Object.entries(attrs).forEach(([key, value]) => el.setAttribute(key, value));
+    return el;
+}
+
+function savedCheckIcon() {
+    const svg = svgEl('svg', {
+        width: '16',
+        height: '16',
+        viewBox: '0 0 24 24',
+        fill: 'none',
+        stroke: 'currentColor',
+        'stroke-width': '2'
+    });
+    svg.appendChild(svgEl('polyline', { points: '20 6 9 17 4 12' }));
+    return svg;
 }

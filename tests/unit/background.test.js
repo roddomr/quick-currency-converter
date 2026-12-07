@@ -423,7 +423,7 @@ describe('AC12 conversion numbers match main for valid inputs', () => {
     });
     main.network.setHandler(ratesFor);
 
-    await expect(feature.api.convertCurrency(10, 'USD', 'XYZ')).rejects.toThrow('Currency XYZ not found');
+    await expect(feature.api.convertCurrency(10, 'USD', 'XYZ')).rejects.toThrow('Currency not found');
     await expect(main.api.convertCurrency(10, 'USD', 'XYZ')).rejects.toThrow('Currency XYZ not found');
     expect(feature.api.CURRENCY_SYMBOLS).toEqual(main.api.CURRENCY_SYMBOLS);
 
@@ -459,8 +459,23 @@ describe('messages and stale convert path', () => {
       to: 'NOPE\n    at requestRates (background.js:61:11)',
     });
     expect(response.success).toBe(false);
-    expect(response.error).toBe('Could not load exchange rates. Try again.');
+    expect(response.error).toBe('Invalid currency');
     expect(response.error).not.toMatch(/background\.js|\n/);
+  });
+
+  it('rejects untrusted senders with Unauthorized and no fetch or storage write', async () => {
+    const bg = boot();
+    const request = { action: 'convert', amount: 100, from: 'USD', to: 'MXN' };
+
+    for (const sender of [{}, { id: 'other-extension' }]) {
+      const response = await bg.dispatch(request, sender);
+      expect(response).toEqual({ success: false, error: 'Unauthorized' });
+    }
+
+    expect(bg.network.calls).toHaveLength(0);
+    expect(bg.localCalls.set).toBe(0);
+    expect(bg.syncCalls.set).toBe(0);
+    expect(bg.localStore).toEqual({});
   });
 
   it('convert returns an error when a refresh of an expired entry fails', async () => {
