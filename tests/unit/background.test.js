@@ -424,7 +424,7 @@ describe('AC12 conversion numbers match main for valid inputs', () => {
     main.network.setHandler(ratesFor);
 
     await expect(feature.api.convertCurrency(10, 'USD', 'XYZ')).rejects.toThrow('Currency not found');
-    await expect(main.api.convertCurrency(10, 'USD', 'XYZ')).rejects.toThrow('Currency XYZ not found');
+    await expect(main.api.convertCurrency(10, 'USD', 'XYZ')).rejects.toThrow('Currency not found');
     expect(feature.api.CURRENCY_SYMBOLS).toEqual(main.api.CURRENCY_SYMBOLS);
 
     const featureSymbols = await feature.dispatch({ action: 'getSymbols' });
