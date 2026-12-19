@@ -154,4 +154,87 @@ if (!isMainThread) {
     assert.equal(await timed('extractAmount', over), null);
     assert.equal(await timed('detectCurrency', `${' .'.repeat(90)} USD`), 'USD');
   });
+
+  test('adjacent marker lookup stays under 50ms on a 10,000-node page', async () => {
+    const { JSDOM } = await import('jsdom');
+    const source = fs.readFileSync(path.join(__dirname, '..', 'content.js'), 'utf8');
+
+    const rows = [];
+    for (let i = 0; i < 3500; i++) {
+      if (i === 1750) {
+        rows.push('<div style="display:flex"><span>$</span><span id="target-marked">15.21</span></div>');
+      } else if (i === 3000) {
+        rows.push('<div><span>Item </span><span id="target-bare">15.21</span></div>');
+      } else {
+        rows.push(`<div><span>row ${i}</span><span>${i}.00</span></div>`);
+      }
+    }
+    const flatSpans = '<span>x</span>'.repeat(1000);
+    const html = `<!DOCTYPE html><html><head><style>span{color:#333}</style></head><body>${rows.join('')}<p>${flatSpans}<span id="target-flat-bare">15.21</span>${flatSpans}</p></body></html>`;
+
+    const dom = new JSDOM(html, {
+      url: 'https://example.com/large',
+      runScripts: 'dangerously',
+      pretendToBeVisual: true,
+    });
+    const { window } = dom;
+    const { document } = window;
+    assert.ok(document.querySelectorAll('*').length >= 10000, 'page must have >= 10,000 nodes');
+
+    window.chrome = {
+      runtime: {
+        id: 'test',
+        sendMessage() {},
+        lastError: null,
+      },
+      storage: {
+        sync: {
+          get(_keys, callback) {
+            callback({});
+          },
+        },
+        onChanged: { addListener() {} },
+      },
+    };
+    window.eval(source);
+    // Warm up jsdom's lazy CSS engine once during page setup (browsers parse styles on load).
+    window.getComputedStyle(document.body).display;
+
+    function selectEl(id) {
+      const el = document.getElementById(id);
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return selection;
+    }
+
+    const markedSel = selectEl('target-marked');
+    for (let i = 0; i < 5; i++) {
+      const start = performance.now();
+      const result = window.findAdjacentMarkerCurrency(markedSel, '15.21');
+      const elapsed = performance.now() - start;
+      assert.equal(result, 'USD');
+      assert.ok(elapsed < LIMIT_MS, `marked lookup #${i} took ${elapsed.toFixed(1)}ms`);
+    }
+
+    const bareSel = selectEl('target-bare');
+    for (let i = 0; i < 5; i++) {
+      const start = performance.now();
+      const result = window.findAdjacentMarkerCurrency(bareSel, '15.21');
+      const elapsed = performance.now() - start;
+      assert.equal(result, null);
+      assert.ok(elapsed < LIMIT_MS, `bare lookup #${i} took ${elapsed.toFixed(1)}ms`);
+    }
+
+    const flatBareSel = selectEl('target-flat-bare');
+    for (let i = 0; i < 5; i++) {
+      const start = performance.now();
+      const result = window.findAdjacentMarkerCurrency(flatBareSel, '15.21');
+      const elapsed = performance.now() - start;
+      assert.equal(result, null);
+      assert.ok(elapsed < LIMIT_MS, `flat bare lookup #${i} took ${elapsed.toFixed(1)}ms`);
+    }
+  });
 }

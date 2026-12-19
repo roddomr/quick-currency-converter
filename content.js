@@ -298,12 +298,12 @@ function normalizeAmount(cleaned, currency) {
 
 // Extract numeric value from text. Returns a finite number, or null for no match.
 // Never returns NaN or Infinity. Selections over 300 characters are no match.
-function extractAmount(text) {
+function extractAmount(text, currencyOverride) {
     if (typeof text !== 'string' || text.length > MAX_SELECTION_LENGTH) return null;
-    return extractAmountUncapped(text);
+    return extractAmountUncapped(text, currencyOverride);
 }
 
-function extractAmountUncapped(text) {
+function extractAmountUncapped(text, currencyOverride) {
     try {
         if (typeof text !== 'string') return null;
 
@@ -318,7 +318,8 @@ function extractAmountUncapped(text) {
         cleaned = cleaned.replace(/(\d) (?=\d{3}(?!\d))/g, '$1');
         if (cleaned.indexOf(' ') !== -1) return null;
 
-        const normalized = normalizeAmount(cleaned, detectCurrencyUncapped(text));
+        const currency = currencyOverride || detectCurrencyUncapped(text);
+        const normalized = normalizeAmount(cleaned, currency);
         if (normalized == null) return null;
 
         const value = Number(normalized);
@@ -521,6 +522,433 @@ function hasCurrencySymbolUncapped(text) {
     return false;
 }
 
+// Bounded adjacent-marker lookup for bare-number selections (e.g. <span>$</span><span>15.21</span>).
+const ADJACENT_MAX_CHARS = 16;
+const ADJACENT_MAX_TEXT_NODES = 10;
+const ADJACENT_MAX_STEPS = 64;
+const ADJACENT_MAX_ANCESTOR_DEPTH = 100;
+const ADJACENT_BOUNDARY_TAGS = new Set([
+    'TD', 'TH', 'LI', 'P', 'DIV', 'BR', 'INPUT', 'TEXTAREA',
+    'SELECT', 'OPTION', 'SVG', 'BUTTON', 'IFRAME', 'CANVAS',
+    'TABLE', 'TR', 'THEAD', 'TBODY', 'TFOOT', 'UL', 'OL', 'DL', 'DT', 'DD',
+    'SECTION', 'ARTICLE', 'HEADER', 'FOOTER', 'NAV', 'ASIDE', 'MAIN',
+    'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE', 'PRE', 'HR', 'FORM',
+    'SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'
+]);
+const ADJACENT_INLINE_DISPLAYS = new Set(['inline', 'inline-block', 'contents', 'inline-flex', 'inline-grid']);
+const ADJACENT_FLEX_GRID_DISPLAYS = new Set(['flex', 'inline-flex', 'grid', 'inline-grid']);
+const ADJACENT_INLINE_TAGS = new Set([
+    'SPAN', 'B', 'STRONG', 'I', 'EM', 'U', 'S', 'SMALL', 'BIG',
+    'SUP', 'SUB', 'A', 'ABBR', 'CITE', 'CODE', 'DATA', 'DEL', 'DFN',
+    'FONT', 'INS', 'KBD', 'LABEL', 'MARK', 'Q', 'RP', 'RT', 'RUBY',
+    'SAMP', 'TIME', 'VAR', 'BDI', 'BDO', 'WBR'
+]);
+const ADJACENT_DOLLAR_PREFIXES = {
+    US: 'USD',
+    MX: 'MXN',
+    CA: 'CAD',
+    C: 'CAD',
+    AU: 'AUD',
+    A: 'AUD',
+    R: 'BRL'
+};
+const SUPPORTED_CURRENCY_CODE_SET = new Set(SUPPORTED_CURRENCY_CODES);
+const ADJACENT_ANY_SPACE = /[\s\u00A0\u202F]/;
+const ADJACENT_ASCII_LETTER = /[A-Za-z]/;
+
+function isFormControlElement(node) {
+    return !!node && node.nodeType === 1 && (node.nodeName === 'INPUT' || node.nodeName === 'TEXTAREA');
+}
+
+function isAdjacentBoundary(node) {
+    if (!node || node.nodeType !== 1) return true;
+    if (ADJACENT_BOUNDARY_TAGS.has(node.nodeName)) return true;
+    if (node.shadowRoot) return true;
+    if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+        const display = window.getComputedStyle(node).display;
+        if (display && !ADJACENT_INLINE_DISPLAYS.has(display)) {
+            if (display === 'block' && ADJACENT_INLINE_TAGS.has(node.nodeName)) {
+                const parent = node.parentNode;
+                if (parent && parent.nodeType === 1) {
+                    const parentDisplay = window.getComputedStyle(parent).display;
+                    if (ADJACENT_FLEX_GRID_DISPLAYS.has(parentDisplay)) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+function isRangeInFormControl(range) {
+    let cur = range.startContainer;
+    let depth = 0;
+    while (cur && depth < ADJACENT_MAX_ANCESTOR_DEPTH) {
+        if (isFormControlElement(cur)) return true;
+        cur = cur.parentNode;
+        depth++;
+    }
+    cur = range.endContainer;
+    depth = 0;
+    while (cur && depth < ADJACENT_MAX_ANCESTOR_DEPTH) {
+        if (isFormControlElement(cur)) return true;
+        cur = cur.parentNode;
+        depth++;
+    }
+    if (range.startContainer && range.startContainer.nodeType === 1) {
+        if (isFormControlElement(range.startContainer.childNodes[range.startOffset])) return true;
+    }
+    if (range.endContainer && range.endContainer.nodeType === 1 && range.endOffset > 0) {
+        if (isFormControlElement(range.endContainer.childNodes[range.endOffset - 1])) return true;
+    }
+    if (typeof document !== 'undefined' && isFormControlElement(document.activeElement)) {
+        if (typeof range.intersectsNode === 'function') {
+            try {
+                if (range.intersectsNode(document.activeElement)) return true;
+            } catch (e) {
+                // ignore
+            }
+        }
+    }
+    return false;
+}
+
+// Collapse any ASCII whitespace run containing a newline to a single '\n' so
+// pretty-printed HTML indentation counts as one space without touching literal
+// multi-space/tab runs (AC 10).
+function collapseNewlineWhitespace(str) {
+    if (str.indexOf('\n') === -1 && str.indexOf('\r') === -1) return str;
+    return str.replace(/[ \t\r\n]+/g, (run) => (
+        run.indexOf('\n') !== -1 || run.indexOf('\r') !== -1 ? '\n' : run
+    ));
+}
+
+function isValidSingleSpaceGap(ws) {
+    if (ws.length === 0) return true;
+    if (ws.length === 1) {
+        const ch = ws[0];
+        return ch === ' ' || ch === '\u00A0' || ch === '\u202F' || ch === '\n' || ch === '\r';
+    }
+    return (ws.indexOf('\n') !== -1 || ws.indexOf('\r') !== -1)
+        && ws.indexOf('\u00A0') === -1
+        && ws.indexOf('\u202F') === -1;
+}
+
+function collectAdjacentText(container, offset, direction) {
+    const isBefore = direction === 'before';
+    let collected = '';
+    let textNodes = 0;
+    let steps = 0;
+    let current = null;
+    let enter = null;
+
+    if (!container) return collected;
+
+    if (container.nodeType === 3) {
+        const rawSlice = isBefore
+            ? container.data.slice(Math.max(0, offset - ADJACENT_MAX_CHARS), offset)
+            : container.data.slice(offset, offset + ADJACENT_MAX_CHARS);
+        const slice = collapseNewlineWhitespace(rawSlice);
+        if (slice.length > 0) {
+            collected = isBefore
+                ? slice.slice(-ADJACENT_MAX_CHARS)
+                : slice.slice(0, ADJACENT_MAX_CHARS);
+            textNodes++;
+            if (collected.length >= ADJACENT_MAX_CHARS) return collected;
+        }
+        current = container;
+    } else if (container.nodeType === 1 || container.nodeType === 11) {
+        if (isBefore) {
+            if (offset > 0) {
+                enter = container.childNodes[offset - 1] || null;
+            } else {
+                if (container.nodeType !== 1 || isAdjacentBoundary(container)) return collected;
+                current = container;
+            }
+        } else {
+            if (offset < container.childNodes.length) {
+                enter = container.childNodes[offset] || null;
+            } else {
+                if (container.nodeType !== 1 || isAdjacentBoundary(container)) return collected;
+                current = container;
+            }
+        }
+    } else {
+        return collected;
+    }
+
+    while (steps < ADJACENT_MAX_STEPS && textNodes < ADJACENT_MAX_TEXT_NODES && collected.length < ADJACENT_MAX_CHARS) {
+        steps++;
+
+        if (enter) {
+            const node = enter;
+            enter = null;
+
+            if (node.nodeType === 3) {
+                const rawLen = node.data.length;
+                if (rawLen > 0) {
+                    const maxRaw = ADJACENT_MAX_CHARS * 2;
+                    const rawSlice = isBefore
+                        ? node.data.slice(Math.max(0, rawLen - maxRaw))
+                        : node.data.slice(0, maxRaw);
+                    const data = collapseNewlineWhitespace(rawSlice);
+                    textNodes++;
+                    const remaining = ADJACENT_MAX_CHARS - collected.length;
+                    collected = isBefore
+                        ? data.slice(-remaining) + collected
+                        : collected + data.slice(0, remaining);
+                    if (collected.length >= ADJACENT_MAX_CHARS || textNodes >= ADJACENT_MAX_TEXT_NODES) {
+                        break;
+                    }
+                }
+                current = node;
+            } else if (node.nodeType === 1) {
+                if (isAdjacentBoundary(node)) break;
+                const child = isBefore ? node.lastChild : node.firstChild;
+                if (child) {
+                    enter = child;
+                } else {
+                    current = node;
+                }
+            } else {
+                current = node;
+            }
+            continue;
+        }
+
+        if (!current) break;
+
+        const sibling = isBefore ? current.previousSibling : current.nextSibling;
+        if (sibling) {
+            enter = sibling;
+            current = null;
+            continue;
+        }
+
+        const parent = current.parentNode;
+        if (!parent || parent.nodeType !== 1 || isAdjacentBoundary(parent)) {
+            break;
+        }
+        current = parent;
+    }
+
+    return collected;
+}
+
+function matchBeforeMarker(before) {
+    if (!before) return null;
+    let end = before.length;
+    while (end > 0 && ADJACENT_ANY_SPACE.test(before[end - 1])) {
+        end--;
+    }
+    const gap = before.slice(end);
+    if (!isValidSingleSpaceGap(gap)) return null;
+    const text = before.slice(0, end);
+    if (!text) return null;
+
+    if (text.endsWith('$')) {
+        const beforeDollar = text.slice(0, -1);
+        let pEnd = beforeDollar.length;
+        while (pEnd > 0 && ADJACENT_ANY_SPACE.test(beforeDollar[pEnd - 1])) {
+            pEnd--;
+        }
+        const preGap = beforeDollar.slice(pEnd);
+        if (!isValidSingleSpaceGap(preGap)) {
+            return 'USD';
+        }
+        const head = beforeDollar.slice(0, pEnd);
+        let letterStart = head.length;
+        while (letterStart > 0 && ADJACENT_ASCII_LETTER.test(head[letterStart - 1])) {
+            letterStart--;
+        }
+        const letters = head.slice(letterStart);
+        if (!letters) return 'USD';
+        if (SUPPORTED_CURRENCY_CODE_SET.has(letters)) return letters;
+        if (Object.prototype.hasOwnProperty.call(ADJACENT_DOLLAR_PREFIXES, letters)) {
+            return ADJACENT_DOLLAR_PREFIXES[letters];
+        }
+        return null;
+    }
+
+    for (const [symbol, currency] of SYMBOLS_LONGEST_FIRST) {
+        if (symbol === '$' || symbol.endsWith('$')) continue;
+        if (symbol === 'kr') {
+            if (text.length >= 2 && text.slice(-2).toLowerCase() === 'kr') {
+                const prevIdx = text.length - 3;
+                if (prevIdx < 0 || !ADJACENT_ASCII_LETTER.test(text[prevIdx])) {
+                    return currency;
+                }
+            }
+            continue;
+        }
+        if (!text.endsWith(symbol)) continue;
+        if (symbol === 'zł') {
+            const prevIdx = text.length - symbol.length - 1;
+            if (prevIdx >= 0 && ADJACENT_ASCII_LETTER.test(text[prevIdx])) {
+                continue;
+            }
+        }
+        return currency;
+    }
+
+    if (text.length >= 3) {
+        const tail3 = text.slice(-3);
+        if (SUPPORTED_CURRENCY_CODE_SET.has(tail3)) {
+            const prevIdx = text.length - 4;
+            if (prevIdx < 0 || !ADJACENT_ASCII_LETTER.test(text[prevIdx])) {
+                return tail3;
+            }
+        }
+    }
+
+    return null;
+}
+
+function startsWithFollowingAmount(rest) {
+    if (!rest) return false;
+    let i = 0;
+    while (i < rest.length && ADJACENT_ANY_SPACE.test(rest[i])) {
+        i++;
+    }
+    if (!isValidSingleSpaceGap(rest.slice(0, i))) return false;
+    const ch = rest[i];
+    if (!ch) return false;
+    if (ch >= '0' && ch <= '9') return true;
+    if (ch === '.' && i + 1 < rest.length && rest[i + 1] >= '0' && rest[i + 1] <= '9') return true;
+    return false;
+}
+
+function matchAfterMarker(after) {
+    if (!after) return null;
+    let start = 0;
+    while (start < after.length && ADJACENT_ANY_SPACE.test(after[start])) {
+        start++;
+    }
+    const gap = after.slice(0, start);
+    if (!isValidSingleSpaceGap(gap)) return null;
+    const text = after.slice(start);
+    if (!text) return null;
+
+    if (text.startsWith('US$')) {
+        return startsWithFollowingAmount(text.slice(3)) ? null : 'USD';
+    }
+
+    for (const [symbol, currency] of SYMBOLS_LONGEST_FIRST) {
+        if (symbol === 'kr') {
+            if (text.length >= 2 && text.slice(0, 2).toLowerCase() === 'kr') {
+                if (text.length <= 2 || !ADJACENT_ASCII_LETTER.test(text[2])) {
+                    return startsWithFollowingAmount(text.slice(2)) ? null : currency;
+                }
+            }
+            continue;
+        }
+        if (!text.startsWith(symbol)) continue;
+        if (symbol === 'zł') {
+            if (text.length > symbol.length && ADJACENT_ASCII_LETTER.test(text[symbol.length])) {
+                continue;
+            }
+        }
+        return startsWithFollowingAmount(text.slice(symbol.length)) ? null : currency;
+    }
+
+    if (text.length >= 3) {
+        const head3 = text.slice(0, 3);
+        if (SUPPORTED_CURRENCY_CODE_SET.has(head3)) {
+            if (text.length <= 3 || !ADJACENT_ASCII_LETTER.test(text[3])) {
+                return head3;
+            }
+        }
+    }
+
+    return null;
+}
+
+function parseAdjacentSelection(trimmed) {
+    if (!trimmed || trimmed.length > MAX_SELECTION_LENGTH) return null;
+    if (ADJACENT_ASCII_LETTER.test(trimmed[trimmed.length - 1])) {
+        const match = /^([\d., \u00A0\u202F]*\d)([A-Za-z]+)$/.exec(trimmed);
+        if (!match) return null;
+        return { numberPart: match[1], trailingLetters: match[2] };
+    }
+    if (!/\d/.test(trimmed) || !/^[\d., \u00A0\u202F]+$/.test(trimmed)) return null;
+    return { numberPart: trimmed, trailingLetters: '' };
+}
+
+function findAdjacentMarkerCurrency(selection, selectedText) {
+    try {
+        if (!selection || !selection.rangeCount || typeof selection.getRangeAt !== 'function') {
+            return null;
+        }
+        const range = selection.getRangeAt(0);
+        if (!range || range.collapsed) return null;
+        if (isRangeInFormControl(range)) return null;
+
+        let rawRangeText;
+        if (range.startContainer === range.endContainer && range.startContainer.nodeType === 3) {
+            if (range.endOffset - range.startOffset > 2 * MAX_SELECTION_LENGTH) return null;
+            rawRangeText = range.startContainer.data.slice(range.startOffset, range.endOffset);
+        } else {
+            rawRangeText = range.toString();
+            if (rawRangeText.length > 2 * MAX_SELECTION_LENGTH) return null;
+        }
+
+        let leadEnd = 0;
+        while (leadEnd < rawRangeText.length && ADJACENT_ANY_SPACE.test(rawRangeText[leadEnd])) {
+            leadEnd++;
+        }
+        let trailStart = rawRangeText.length;
+        while (trailStart > leadEnd && ADJACENT_ANY_SPACE.test(rawRangeText[trailStart - 1])) {
+            trailStart--;
+        }
+        const trimmedRange = rawRangeText.slice(leadEnd, trailStart);
+        if (!trimmedRange) return null;
+
+        const trimmed = typeof selectedText === 'string' && selectedText.trim()
+            ? selectedText.trim()
+            : trimmedRange;
+        const parsed = parseAdjacentSelection(trimmed);
+        if (!parsed) return null;
+
+        const { numberPart, trailingLetters } = parsed;
+        if (extractAmount(numberPart) == null) return null;
+
+        const leadWs = collapseNewlineWhitespace(rawRangeText.slice(0, leadEnd));
+        const trailWs = collapseNewlineWhitespace(rawRangeText.slice(trailStart));
+
+        const before = collectAdjacentText(range.startContainer, range.startOffset, 'before') + leadWs;
+
+        // Partial-number guard on the left edge of the number.
+        if (/\d$/.test(before) || /\d[.,]$/.test(before)) return null;
+        if (/[.,]$/.test(before) && /^\d/.test(numberPart)) return null;
+        if (/\d[ \u00A0\u202F]$/.test(before) && /^\d{3}(?!\d)/.test(numberPart)) return null;
+
+        const beforeCurrency = matchBeforeMarker(before);
+        let afterCurrency = null;
+
+        if (trailingLetters) {
+            // Case 23: trailing letters supply the right-side marker only if they are
+            // exactly a supported uppercase 3-letter code; do not read page text after.
+            if (SUPPORTED_CURRENCY_CODE_SET.has(trailingLetters)) {
+                afterCurrency = trailingLetters;
+            }
+        } else {
+            const after = trailWs + collectAdjacentText(range.endContainer, range.endOffset, 'after');
+            if (/^\d/.test(after) || /^[.,]\d/.test(after)) return null;
+            if (/\d$/.test(numberPart) && /^[ \u00A0\u202F]\d{3}(?!\d)/.test(after)) return null;
+            afterCurrency = matchAfterMarker(after);
+        }
+
+        if (beforeCurrency && afterCurrency) {
+            return beforeCurrency === afterCurrency ? beforeCurrency : null;
+        }
+        return beforeCurrency || afterCurrency || null;
+    } catch (e) {
+        return null;
+    }
+}
+
 // Handle text selection
 function handleSelection(event) {
     const selection = window.getSelection();
@@ -531,27 +959,41 @@ function handleSelection(event) {
         return;
     }
 
-    // Check if selection contains a number
-    const amount = extractAmount(selectedText);
-    if (isNaN(amount) || amount <= 0) {
-        hideTooltip();
-        return;
-    }
-
     // SMART TRIGGER LOGIC:
     // - If text has currency symbol ($100, €50, etc.) → auto convert
-    // - If just a number (1070) → only convert if Alt key is held
+    // - If Alt key is held → convert bare number with default source currency
+    // - Otherwise, if bare number has an adjacent currency marker in the DOM → convert with it
     const hasSymbol = hasCurrencySymbol(selectedText);
     const altKeyHeld = event.altKey;
 
-    if (!hasSymbol && !altKeyHeld) {
-        // Plain number without Alt key - don't show tooltip
-        hideTooltip();
-        return;
-    }
+    let amount;
+    let detectedCurrency;
 
-    // Detect source currency
-    const detectedCurrency = detectCurrency(selectedText);
+    if (hasSymbol || altKeyHeld) {
+        amount = extractAmount(selectedText);
+        if (amount == null || isNaN(amount) || amount <= 0) {
+            hideTooltip();
+            return;
+        }
+        detectedCurrency = detectCurrency(selectedText);
+    } else {
+        const prelimAmount = extractAmount(selectedText);
+        if (prelimAmount == null || isNaN(prelimAmount) || prelimAmount <= 0) {
+            hideTooltip();
+            return;
+        }
+        const adjacentCurrency = findAdjacentMarkerCurrency(selection, selectedText);
+        if (!adjacentCurrency) {
+            hideTooltip();
+            return;
+        }
+        detectedCurrency = adjacentCurrency;
+        amount = extractAmount(selectedText, detectedCurrency);
+        if (amount == null || isNaN(amount) || amount <= 0) {
+            hideTooltip();
+            return;
+        }
+    }
 
     // Don't convert if source and target are the same
     if (detectedCurrency === settings.targetCurrency) {

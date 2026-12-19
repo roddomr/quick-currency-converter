@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Adjacent currency marker fixtures</title>
+  <style>
+    body { font-family: sans-serif; padding: 24px; line-height: 2; }
+    .block-symbol { display: block; }
+  </style>
+</head>
+<body>
+  <h1>Adjacent marker fixtures</h1>
+
+  <!-- TCGplayer-style markup: currency symbol in its own span, bare number in the next span -->
+  <div class="listing-item__price">
+    <span class="currency-symbol">$</span><span id="tcg-price">15.21</span>
+  </div>
+
+  <!-- R1: Flex container (browsers blockify direct span children to display:block) -->
+  <div class="flex-price" style="display:flex">
+    <span>$</span><span id="flex-price">15.21</span>
+  </div>
+  <div class="div-pair">
+    <div>$</div><div id="div-pair-price">15.21</div>
+  </div>
+
+  <!-- R3: Prefix letters before $ -->
+  <p id="r3-mx">MX $286.68</p>
+  <p id="r3-c">C $14.50</p>
+  <p id="r3-au">AU $14.50</p>
+  <p id="r3-r">R $14.50</p>
+  <p id="r3-nz">NZ $100</p>
+  <p id="r3-hk">HK$100</p>
+  <p id="r3-xmx">XMX$15</p>
+  <p id="r3-lower">mxn $15</p>
+
+  <!-- Nested inline elements with selection crossing <b> -->
+  <div class="nested-price">
+    <span class="cur">$</span><span id="nested-price"><b id="nested-whole">15</b>.21</span>
+  </div>
+
+  <!-- Multi-character symbol before bare number -->
+  <div class="mx-price">
+    <span>MX$</span><span id="mx-price">15.21</span>
+  </div>
+
+  <!-- Comma-decimal currency with 3-digit dot separator -->
+  <div class="eur-price">
+    <span>€</span><span id="eur-thousands">1.500</span>
+  </div>
+
+  <!-- Suffix ISO code -->
+  <div class="suffix-price">
+    <span id="suffix-usd">15.21</span> <span>USD</span>
+  </div>
+
+  <!-- Agreeing markers on both sides -->
+  <div class="agree-price">
+    <span>$</span> <span id="agree-usd">15.21</span> <span>USD</span>
+  </div>
+
+  <!-- AC 20: US + space + $ split across spans -->
+  <div class="us-space-price">
+    <span>US</span> <span>$</span><span id="us-space-price">14.50</span>
+  </div>
+
+  <!-- AC 21: MXN + space + $ split across spans (code wins over $) -->
+  <div class="mxn-space-price">
+    <span>MXN</span> <span>$</span><span id="mxn-space-price">286.68</span>
+  </div>
+
+  <!-- AC 22: Full-text selections -->
+  <div id="full-us-price">US $14.50</div>
+  <div id="full-mxn-price"><span>MXN</span> <span>$</span><span>286.68</span></div>
+
+  <!-- AC 23: eBay glued word (split-span and single text node) -->
+  <div class="ebay-glued">
+    <span>US $</span><span id="ebay-num">14.50</span><span id="ebay-word">or</span> Best Offer
+  </div>
+  <p id="ebay-single">US $14.50or Best Offer</p>
+  <p id="glued-agree">US $14.50USD</p>
+  <p id="glued-eur">14.50EUR</p>
+  <p id="glued-conflict">US $14.50EUR</p>
+  <p id="glued-bare">14.50or Best Offer</p>
+  <p id="glued-partial">US $114.50or</p>
+
+  <!-- Negative cases -->
+  <p id="bare-number">15.21</p>
+  <p id="two-spaces">$  15.21</p>
+  <table>
+    <thead><tr><th>$</th></tr></thead>
+    <tbody>
+      <tr><td>Price: $</td><td id="td-separate">15.21</td></tr>
+    </tbody>
+  </table>
+  <div class="block-boundary">
+    <span class="block-symbol">$</span><span id="block-separated">15.21</span>
+  </div>
+  <div class="conflict-price">
+    <span>$</span><span id="conflict-price">15.21</span> <span>EUR</span>
+  </div>
+  <p id="partial-price">$15.21</p>
+  <p id="range-price">$10–15.21</p>
+  <div class="form-price">
+    <span>$</span><input id="input-price" value="15.21">
+  </div>
+  <div class="form-price">
+    <span>$</span><textarea id="textarea-price">15.21</textarea>
+  </div>
+</body>
+</html>
