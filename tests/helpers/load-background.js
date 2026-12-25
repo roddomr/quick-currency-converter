@@ -6,8 +6,9 @@ import { fileURLToPath } from 'url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 export const ROOT = root;
-export const THIRTY_MIN_MS = 30 * 60 * 1000;
-export const API_PREFIX = 'https://api.exchangerate-api.com/v4/latest/';
+export const DEFAULT_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+export const MAX_CACHE_TTL_MS = 48 * 60 * 60 * 1000;
+export const API_PREFIX = 'https://open.er-api.com/v6/latest/';
 
 function project(store, keys) {
   const result = {};
@@ -145,7 +146,9 @@ export function loadBackground({
     'ratesKey',
     'normalizeBase',
     'usableEntry',
-    'CACHE_DURATION',
+    'computeNextUpdateAt',
+    'DEFAULT_CACHE_TTL_MS',
+    'MAX_CACHE_TTL_MS',
     'EXCHANGE_API_URL',
     'BASE_PATTERN',
     'CURRENCY_SYMBOLS',

@@ -7,7 +7,7 @@ A Chrome Manifest V3 extension that lets you **select a currency amount** on a w
 - **Selection Conversion Tooltip**: Select text containing a currency symbol, a supported ISO currency code, or a written currency name (`dollar`, `euro`, `pound`, `peso`, `yen`) to see a conversion tooltip. Hold `Alt` while selecting a plain number with no symbol to convert it from your default source currency.
 - **Toolbar Popup Converter**: Convert an amount between currencies (`From` / `To`), swap currencies, view popular rates, and manually refresh exchange rates.
 - **Synced Settings**: Configure default source and target currencies (default: `USD` → `MXN`), saved in `chrome.storage.sync` (`sourceCurrency`, `targetCurrency`).
-- **30-Minute Rate Cache**: Exchange rates are fetched from [ExchangeRate-API](https://www.exchangerate-api.com/) and cached per base currency in `chrome.storage.local` (not sync) for 30 minutes to reduce API calls.
+- **Rate Cache**: Exchange rates are fetched from [ExchangeRate-API](https://www.exchangerate-api.com/) (`https://open.er-api.com/v6/latest/<BASE>`) and cached per base currency in `chrome.storage.local` (not sync) until `time_next_update_unix` (with a 24-hour fallback, capped at 48 hours) to reduce API calls.
 
 ## 🚀 Installation
 
@@ -52,16 +52,16 @@ Recognizes all 24 currencies above, plus **ILS** (`₪`), **THB** (`฿`), and *
 
 - **`storage`**: Needed to read and write default currency settings (`chrome.storage.sync`) and the exchange-rate cache (`chrome.storage.local`).
 - **Content script `matches: ["<all_urls>"]`**: The content script (`content.js`) and stylesheet (`content.css`) run on every page so the conversion tooltip can appear when you select text. The extension does not request host access to those pages for network calls.
-- **`host_permissions` (`https://api.exchangerate-api.com/*`)**: The only network permission; used by the background service worker (`background.js`) to fetch exchange rates.
+- **`host_permissions` (`https://open.er-api.com/*`)**: The only network permission; used by the background service worker (`background.js`) to fetch exchange rates.
 
 For full details on storage and network behavior, see [PRIVACY.md](PRIVACY.md).
 
 ## 🛠️ Technical Details
 
 - **Manifest Version**: 3
-- **Exchange Rates**: [ExchangeRate-API](https://www.exchangerate-api.com/)
+- **Exchange Rates**: [ExchangeRate-API](https://www.exchangerate-api.com/) (`https://open.er-api.com/v6/latest/<BASE>`)
 - **Settings Storage**: `chrome.storage.sync` (`sourceCurrency`, `targetCurrency`)
-- **Rate Cache**: `chrome.storage.local` (30-minute cache per base currency)
+- **Rate Cache**: `chrome.storage.local` (cached per base currency until `time_next_update_unix`, with a 24-hour fallback and 48-hour max)
 
 ## 🧪 Tests
 

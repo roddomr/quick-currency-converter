@@ -1,9 +1,10 @@
 // Background service worker for fetching exchange rates
 
-const EXCHANGE_API_URL = 'https://api.exchangerate-api.com/v4/latest/';
+const EXCHANGE_API_URL = 'https://open.er-api.com/v6/latest/';
 
-// One chrome.storage.local entry per base, e.g. "rates:USD" → { rates, fetchedAt }.
-const CACHE_DURATION = 30 * 60 * 1000; // 30 minutes
+// One chrome.storage.local entry per base, e.g. "rates:USD" → { rates, fetchedAt, nextUpdateAt }.
+const DEFAULT_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const MAX_CACHE_TTL_MS = 48 * 60 * 60 * 1000; // 48 hours
 const BASE_PATTERN = /^[A-Z]{3}$/;
 
 // Currency symbols mapping
@@ -40,12 +41,30 @@ function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
-// Missing, malformed, non-numeric, or future fetchedAt is a cache miss.
+function computeNextUpdateAt(timeNextUpdateUnix, fetchedAt) {
+  if (typeof timeNextUpdateUnix === 'number' && Number.isFinite(timeNextUpdateUnix) && timeNextUpdateUnix > 0) {
+    const candidate = timeNextUpdateUnix * 1000;
+    if (candidate > fetchedAt) {
+      return Math.min(candidate, fetchedAt + MAX_CACHE_TTL_MS);
+    }
+  }
+  return fetchedAt + DEFAULT_CACHE_TTL_MS;
+}
+
+// Missing, malformed, legacy v4, or out-of-bounds entries are cache misses.
 function usableEntry(value, now) {
   if (!isPlainObject(value) || !isPlainObject(value.rates)) return null;
   if (typeof value.fetchedAt !== 'number' || !Number.isFinite(value.fetchedAt)) return null;
   if (value.fetchedAt > now) return null;
-  return { rates: value.rates, fetchedAt: value.fetchedAt };
+  if (typeof value.nextUpdateAt !== 'number' || !Number.isFinite(value.nextUpdateAt)) return null;
+  if (value.nextUpdateAt <= value.fetchedAt) return null;
+  if (value.nextUpdateAt > value.fetchedAt + MAX_CACHE_TTL_MS) return null;
+  if (value.nextUpdateAt > now + MAX_CACHE_TTL_MS) return null;
+  return {
+    rates: value.rates,
+    fetchedAt: value.fetchedAt,
+    nextUpdateAt: value.nextUpdateAt
+  };
 }
 
 async function readEntry(base, now) {
@@ -64,11 +83,19 @@ async function requestRates(base) {
   }
 
   const data = await response.json();
-  if (!isPlainObject(data) || !isPlainObject(data.rates)) {
+  if (!isPlainObject(data) || !Object.hasOwn(data, 'result') || data.result !== 'success' ||
+      !Object.hasOwn(data, 'rates') || !isPlainObject(data.rates)) {
     throw new Error('Invalid rate data');
   }
 
-  return data.rates;
+  if (Object.hasOwn(data, 'base_code') && data.base_code !== undefined && data.base_code !== base) {
+    throw new Error('Invalid rate data');
+  }
+
+  return {
+    rates: data.rates,
+    timeNextUpdateUnix: Object.hasOwn(data, 'time_next_update_unix') ? data.time_next_update_unix : undefined
+  };
 }
 
 // Fetch exchange rates. Fresh entries skip the network. A failed refresh of an
@@ -81,13 +108,13 @@ async function fetchRates(baseCurrency, options = {}) {
 
   const now = Date.now();
   const entry = await readEntry(base, now);
-  if (entry && !options.force && (now - entry.fetchedAt) < CACHE_DURATION) {
+  if (entry && !options.force && now < entry.nextUpdateAt) {
     return { rates: entry.rates, stale: false };
   }
 
-  let rates;
+  let fetched;
   try {
-    rates = await requestRates(base);
+    fetched = await requestRates(base);
   } catch (error) {
     console.error('Error fetching rates:', error);
     if (entry) {
@@ -97,10 +124,11 @@ async function fetchRates(baseCurrency, options = {}) {
   }
 
   const fetchedAt = Date.now();
+  const nextUpdateAt = computeNextUpdateAt(fetched.timeNextUpdateUnix, fetchedAt);
   await chrome.storage.local.set({
-    [ratesKey(base)]: { rates, fetchedAt }
+    [ratesKey(base)]: { rates: fetched.rates, fetchedAt, nextUpdateAt }
   });
-  return { rates, stale: false };
+  return { rates: fetched.rates, stale: false };
 }
 
 // Convert currency. A stale cache is not a current rate: the tooltip treats

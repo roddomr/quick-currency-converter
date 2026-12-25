@@ -6,7 +6,7 @@ import { expect, test } from '@playwright/test';
 import { launchExtension, waitForServiceWorker } from '../helpers/launch-extension.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const API = 'https://api.exchangerate-api.com/v4/latest/';
+const API = 'https://open.er-api.com/v6/latest/';
 const EUR_PER = {
   USD: 0.5,
   MXN: 0.1,
@@ -144,7 +144,12 @@ test.describe.serial('content-script parsing in Chrome for Testing', () => {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ rates }),
+        body: JSON.stringify({
+          result: 'success',
+          base_code: base,
+          time_next_update_unix: Math.floor(Date.now() / 1000) + 24 * 3600,
+          rates,
+        }),
       });
     });
 

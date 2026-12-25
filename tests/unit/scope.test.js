@@ -11,10 +11,19 @@ describe('extension manifest, dependency, and secret invariants', () => {
   it('keeps minimal manifest permissions and extension CSP', () => {
     const manifest = JSON.parse(readText('manifest.json'));
     expect(manifest.permissions).toEqual(['storage']);
-    expect(manifest.host_permissions).toEqual(['https://api.exchangerate-api.com/*']);
+    expect(manifest.host_permissions).toEqual(['https://open.er-api.com/*']);
     expect(manifest.content_security_policy).toEqual({
       extension_pages: "script-src 'self'; object-src 'self'",
     });
+  });
+
+  it('uses the ExchangeRate-API v6 open endpoint with no legacy v4 endpoint references', () => {
+    const legacyHost = ['api', 'exchangerate-api', 'com'].join('.');
+    const background = readText('background.js');
+    expect(background).toContain("const EXCHANGE_API_URL = 'https://open.er-api.com/v6/latest/';");
+    for (const file of ['manifest.json', 'background.js', 'popup.html', 'popup.js', 'content.js', 'README.md', 'PRIVACY.md']) {
+      expect(readText(file)).not.toContain(legacyHost);
+    }
   });
 
   it('adds no runtime dependencies in package.json', () => {

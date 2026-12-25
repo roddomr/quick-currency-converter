@@ -229,6 +229,9 @@ if (!isMainThread) {
     }
 
     const flatBareSel = selectEl('target-flat-bare');
+    // Untimed warmup so the first timed flat bare lookup does not include cold-start overhead.
+    assert.equal(window.findAdjacentMarkerCurrency(flatBareSel, '15.21'), null);
+    assert.equal(window.findAdjacentMarkerCurrency(flatBareSel, '15.21'), null);
     for (let i = 0; i < 5; i++) {
       const start = performance.now();
       const result = window.findAdjacentMarkerCurrency(flatBareSel, '15.21');

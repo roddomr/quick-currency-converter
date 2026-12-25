@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { JSDOM } from 'jsdom';
 import { describe, expect, it } from 'vitest';
-import { ROOT, THIRTY_MIN_MS, bootBackground } from '../helpers/load-background.js';
+import { DEFAULT_CACHE_TTL_MS, ROOT, bootBackground } from '../helpers/load-background.js';
 
 const TABLE = { USD: 1, EUR: 0.92, GBP: 0.79, JPY: 149.25, MXN: 3.5, CAD: 1.36, AUD: 1.53 };
 
@@ -60,7 +60,8 @@ describe('content script tooltip', () => {
     const bg = bootBackground();
     bg.localStore['rates:USD'] = {
       rates: TABLE,
-      fetchedAt: bg.clock.now - THIRTY_MIN_MS,
+      fetchedAt: bg.clock.now - DEFAULT_CACHE_TTL_MS,
+      nextUpdateAt: bg.clock.now,
     };
     const before = structuredClone(bg.localStore);
     bg.network.setHandler(async () => {
