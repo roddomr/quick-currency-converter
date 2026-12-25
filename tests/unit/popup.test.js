@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { API_PREFIX, THIRTY_MIN_MS, bootBackground, okRates } from '../helpers/load-background.js';
+import { API_PREFIX, DEFAULT_CACHE_TTL_MS, bootBackground, okRates } from '../helpers/load-background.js';
 import { formatMoney, loadPopup, resultText } from '../helpers/load-popup.js';
 
 const RATES = { USD: 1, EUR: 0.92, GBP: 0.79, JPY: 149.25, MXN: 3.5, CAD: 1.36, AUD: 1.53 };
@@ -195,9 +195,10 @@ describe('popup wired to the background cache', () => {
     });
     bg.network.setHandler(options.handler || (async (url) => {
       const code = url.slice(API_PREFIX.length);
-      if (code === 'EUR') return okRates(EUR_RATES);
-      if (code === 'USD') return okRates(RATES);
-      return okRates(RATES);
+      const nextUpdateUnix = Math.floor((bg.clock.now + DEFAULT_CACHE_TTL_MS) / 1000);
+      if (code === 'EUR') return okRates(EUR_RATES, { base_code: 'EUR', time_next_update_unix: nextUpdateUnix });
+      if (code === 'USD') return okRates(RATES, { base_code: 'USD', time_next_update_unix: nextUpdateUnix });
+      return okRates(RATES, { base_code: code, time_next_update_unix: nextUpdateUnix });
     }));
     const popup = await loadPopup({
       storage: bg.chrome.storage,
@@ -213,7 +214,7 @@ describe('popup wired to the background cache', () => {
     expect(bg.syncStore).toEqual(SYNC);
     expect(bg.localStore.theme).toBeUndefined();
 
-    bg.clock.advance(THIRTY_MIN_MS);
+    bg.clock.advance(DEFAULT_CACHE_TTL_MS);
     bg.network.setHandler(async () => {
       throw new TypeError('Failed to fetch');
     });
@@ -227,7 +228,13 @@ describe('popup wired to the background cache', () => {
     expect(view(popup).rate).toBe('');
     expect(bg.localStore['rates:USD'].rates).toEqual(RATES);
 
-    bg.network.setHandler(async (url) => okRates(url.endsWith('/EUR') ? EUR_RATES : RATES));
+    bg.network.setHandler(async (url) => {
+      const code = url.slice(API_PREFIX.length);
+      return okRates(code === 'EUR' ? EUR_RATES : RATES, {
+        base_code: code,
+        time_next_update_unix: Math.floor((bg.clock.now + DEFAULT_CACHE_TTL_MS) / 1000),
+      });
+    });
     popup.document.getElementById('refreshRates').click();
     await popup.settle();
     expect(view(popup).hasError).toBe(false);
@@ -242,7 +249,8 @@ describe('popup wired to the background cache', () => {
       local: {
         'rates:USD': {
           rates: { ...RATES, MXN: 99 },
-          fetchedAt: now - THIRTY_MIN_MS,
+          fetchedAt: now - DEFAULT_CACHE_TTL_MS,
+          nextUpdateAt: now,
         },
       },
       handler: async () => {
@@ -255,7 +263,8 @@ describe('popup wired to the background cache', () => {
     expect(view(popup).amount).not.toBe(formatMoney(9900));
     expect(bg.localStore['rates:USD']).toEqual({
       rates: { ...RATES, MXN: 99 },
-      fetchedAt: now - THIRTY_MIN_MS,
+      fetchedAt: now - DEFAULT_CACHE_TTL_MS,
+      nextUpdateAt: now,
     });
     expect(bg.syncStore).toEqual(SYNC);
   });
@@ -334,5 +343,20 @@ describe('popup wired to the background cache', () => {
     expect(view(popup).amount).toBe('Enter a valid 3-letter currency code.');
     expect(bg.network.calls.map((call) => call.url)).toEqual([`${API_PREFIX}USD`]);
     expect(bg.localStore['rates:US']).toBeUndefined();
+  });
+});
+
+describe('popup attribution link', () => {
+  it('renders the required static ExchangeRate-API attribution link with safe attributes', async () => {
+    const popup = await open(() => successReply());
+    const link = popup.document.querySelector('a[href="https://www.exchangerate-api.com"]');
+    expect(link).not.toBeNull();
+    expect(link.getAttribute('href')).toBe('https://www.exchangerate-api.com');
+    expect(link.getAttribute('target')).toBe('_blank');
+    const relTokens = (link.getAttribute('rel') || '').trim().split(/\s+/);
+    expect(relTokens).toContain('noopener');
+    expect(relTokens).toContain('noreferrer');
+    expect(link.textContent).toBe('Rates By Exchange Rate API');
+    expect(popup.document.querySelectorAll('img, iframe, script[src^="http"]')).toHaveLength(0);
   });
 });

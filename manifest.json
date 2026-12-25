@@ -7,7 +7,7 @@
         "storage"
     ],
     "host_permissions": [
-        "https://api.exchangerate-api.com/*"
+        "https://open.er-api.com/*"
     ],
     "action": {
         "default_popup": "popup.html",

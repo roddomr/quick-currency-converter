@@ -382,6 +382,20 @@ body {
     text-align: center;
 }
 
+.footer .attribution {
+    margin-top: 6px;
+    font-size: 10px;
+}
+
+.footer .attribution a {
+    color: rgba(255, 255, 255, 0.55);
+    text-decoration: underline;
+}
+
+.footer .attribution a:hover {
+    color: rgba(255, 255, 255, 0.85);
+}
+
 /* Animations */
 @keyframes fadeIn {
     from {

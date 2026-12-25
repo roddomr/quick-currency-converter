@@ -2,7 +2,7 @@ import fs from 'fs';
 import { expect, test } from '@playwright/test';
 import { launchExtension, waitForServiceWorker } from '../helpers/launch-extension.js';
 
-const API = 'https://api.exchangerate-api.com/v4/latest/';
+const API = 'https://open.er-api.com/v6/latest/';
 const USD_RATES = { USD: 1, EUR: 0.92, GBP: 0.79, JPY: 149.25, MXN: 3.5, CAD: 1.36, AUD: 1.53 };
 const EUR_RATES = { USD: 1.087, EUR: 1, GBP: 0.86, JPY: 162.2, MXN: 4, CAD: 1.48, AUD: 1.66 };
 const GBP_RATES = { USD: 1.27, EUR: 1.16, GBP: 1, JPY: 188.9, MXN: 8, CAD: 1.72, AUD: 1.94 };
@@ -12,12 +12,20 @@ let userDataDir;
 let extensionStage;
 let launchMode = '';
 let behavior = 'ok';
+let customUsdMxn = null;
 const hits = [];
 
 function bodyFor(url) {
-  if (url.endsWith('/EUR')) return { rates: EUR_RATES };
-  if (url.endsWith('/GBP')) return { rates: GBP_RATES };
-  return { rates: USD_RATES };
+  const base = new URL(url).pathname.split('/').pop();
+  const time_next_update_unix = Math.floor(Date.now() / 1000) + 6 * 3600;
+  if (base === 'EUR') {
+    return { result: 'success', base_code: 'EUR', time_next_update_unix, rates: EUR_RATES };
+  }
+  if (base === 'GBP') {
+    return { result: 'success', base_code: 'GBP', time_next_update_unix, rates: GBP_RATES };
+  }
+  const rates = customUsdMxn == null ? USD_RATES : { ...USD_RATES, MXN: customUsdMxn };
+  return { result: 'success', base_code: 'USD', time_next_update_unix, rates };
 }
 
 let cachedExtensionId = '';
@@ -87,7 +95,7 @@ test.describe.serial('extension popup', () => {
     extensionStage = launched.extensionPath;
     launchMode = launched.mode;
     console.log(`extension launch mode: ${launchMode}`);
-    await context.route('https://api.exchangerate-api.com/**', async (route) => {
+    await context.route('https://open.er-api.com/**', async (route) => {
       const url = route.request().url();
       hits.push(url);
       if (behavior === 'fail') {
@@ -110,6 +118,7 @@ test.describe.serial('extension popup', () => {
 
   test.beforeEach(async () => {
     behavior = 'ok';
+    customUsdMxn = null;
     hits.length = 0;
     await closePages();
     await clearStorage();
@@ -128,9 +137,11 @@ test.describe.serial('extension popup', () => {
     expect(stored['rates:USD'].rates.MXN).toBe(3.5);
     expect(typeof stored['rates:USD'].fetchedAt).toBe('number');
     expect(stored['rates:USD'].fetchedAt).toBeLessThanOrEqual(Date.now());
+    expect(typeof stored['rates:USD'].nextUpdateAt).toBe('number');
+    expect(stored['rates:USD'].nextUpdateAt).toBeGreaterThan(stored['rates:USD'].fetchedAt);
   });
 
-  test('serves the next popup from storage after the service worker stops', async () => {
+  test('serves the next popup from storage after the service worker stops before nextUpdateAt, and refetches after', async () => {
     const page = await openPopup();
     await expect(page.locator('#resultAmount')).toHaveText('350.00');
     expect(hits).toEqual([`${API}USD`]);
@@ -156,6 +167,44 @@ test.describe.serial('extension popup', () => {
     const after = await restarted.evaluate(async () => chrome.storage.local.get('rates:USD'));
     expect(after['rates:USD'].rates).toEqual(before['rates:USD'].rates);
     expect(after['rates:USD'].fetchedAt).toBe(before['rates:USD'].fetchedAt);
+    expect(after['rates:USD'].nextUpdateAt).toBe(before['rates:USD'].nextUpdateAt);
+
+    // Expire nextUpdateAt, stop the service worker again, and confirm refetch happens.
+    const expiredFetchedAt = Date.now() - 25 * 60 * 60 * 1000;
+    const expiredNextUpdateAt = Date.now() - 1000;
+    await restarted.evaluate(async ({ fetchedAt, nextUpdateAt }) => {
+      const stored = await chrome.storage.local.get('rates:USD');
+      stored['rates:USD'].fetchedAt = fetchedAt;
+      stored['rates:USD'].nextUpdateAt = nextUpdateAt;
+      await chrome.storage.local.set({ 'rates:USD': stored['rates:USD'] });
+    }, { fetchedAt: expiredFetchedAt, nextUpdateAt: expiredNextUpdateAt });
+
+    customUsdMxn = 4.25;
+    await stopServiceWorkers();
+    await reloaded.close();
+
+    const refreshedPopup = await openPopup();
+    await expect(refreshedPopup.locator('#resultAmount')).toHaveText('425.00');
+    await expect(refreshedPopup.locator('#resultBox')).not.toHaveClass(/has-error/);
+    expect(hits).toEqual([`${API}USD`, `${API}USD`]);
+
+    const refreshedWorker = await waitForServiceWorker(context);
+    const refreshedEntry = await refreshedWorker.evaluate(async () => chrome.storage.local.get('rates:USD'));
+    expect(refreshedEntry['rates:USD'].rates.MXN).toBe(4.25);
+    expect(refreshedEntry['rates:USD'].nextUpdateAt).toBeGreaterThan(Date.now());
+  });
+
+  test('displays the ExchangeRate-API attribution link with safe attributes', async () => {
+    const page = await openPopup();
+    const link = page.locator('a[href="https://www.exchangerate-api.com"]');
+    await expect(link).toBeVisible();
+    await expect(link).toHaveText('Rates By Exchange Rate API');
+    await expect(link).toHaveAttribute('href', 'https://www.exchangerate-api.com');
+    await expect(link).toHaveAttribute('target', '_blank');
+    const rel = (await link.getAttribute('rel')) || '';
+    const relTokens = rel.trim().split(/\s+/);
+    expect(relTokens).toContain('noopener');
+    expect(relTokens).toContain('noreferrer');
   });
 
   test('shows a readable error when the API fails, then clears it', async () => {
@@ -234,12 +283,14 @@ test.describe.serial('extension popup', () => {
     const page = await openPopup();
     await expect(page.locator('#resultAmount')).toHaveText('350.00');
     const worker = await waitForServiceWorker(context);
-    const agedAt = Date.now() - 31 * 60 * 1000;
-    await worker.evaluate(async (fetchedAt) => {
+    const agedAt = Date.now() - 25 * 60 * 60 * 1000;
+    const expiredAt = Date.now() - 60 * 1000;
+    await worker.evaluate(async ({ fetchedAt, nextUpdateAt }) => {
       const stored = await chrome.storage.local.get('rates:USD');
       stored['rates:USD'].fetchedAt = fetchedAt;
+      stored['rates:USD'].nextUpdateAt = nextUpdateAt;
       await chrome.storage.local.set({ 'rates:USD': stored['rates:USD'] });
-    }, agedAt);
+    }, { fetchedAt: agedAt, nextUpdateAt: expiredAt });
 
     behavior = 'fail';
     hits.length = 0;
@@ -265,6 +316,7 @@ test.describe.serial('extension popup', () => {
     expect(rates.stale).toBe(true);
     expect(rates.rates.MXN).toBe(3.5);
     expect(after['rates:USD'].fetchedAt).toBe(agedAt);
+    expect(after['rates:USD'].nextUpdateAt).toBe(expiredAt);
     expect(hits).toEqual([`${API}USD`, `${API}USD`]);
   });
 });
