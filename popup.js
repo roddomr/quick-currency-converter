@@ -50,7 +50,9 @@ const elements = {
     ratesGrid: document.getElementById('ratesGrid'),
     ratesUpdated: document.getElementById('ratesUpdated'),
     refreshRates: document.getElementById('refreshRates'),
-    resultBox: document.getElementById('resultBox')
+    resultBox: document.getElementById('resultBox'),
+    kofiHelpBtn: document.getElementById('kofiHelpBtn'),
+    kofiTooltip: document.getElementById('kofiTooltip')
 };
 
 let ratesError = '';
@@ -59,6 +61,7 @@ let ratesError = '';
 document.addEventListener('DOMContentLoaded', init);
 
 async function init() {
+    setupKofiTooltip();
     populateCurrencySelects();
     await loadSettings();
     await fetchRates();
@@ -291,6 +294,62 @@ function setupEventListeners() {
 
     // Refresh rates button
     elements.refreshRates.addEventListener('click', forceRefreshRates);
+}
+
+function setupKofiTooltip() {
+    const btn = elements.kofiHelpBtn;
+    const tooltip = elements.kofiTooltip;
+    if (!btn || !tooltip) return;
+
+    let pinned = false;
+
+    const setVisible = (visible) => {
+        tooltip.hidden = !visible;
+        btn.setAttribute('aria-expanded', visible ? 'true' : 'false');
+    };
+
+    const closeTooltip = () => {
+        pinned = false;
+        setVisible(false);
+    };
+
+    btn.addEventListener('mouseenter', () => {
+        setVisible(true);
+    });
+
+    btn.addEventListener('mouseleave', () => {
+        if (!pinned) {
+            setVisible(false);
+        }
+    });
+
+    btn.addEventListener('focus', () => {
+        setVisible(true);
+    });
+
+    btn.addEventListener('blur', () => {
+        if (!pinned) {
+            setVisible(false);
+        }
+    });
+
+    btn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        pinned = !pinned;
+        setVisible(pinned);
+    });
+
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && !tooltip.hidden) {
+            closeTooltip();
+        }
+    });
+
+    document.addEventListener('click', (event) => {
+        if (tooltip.hidden) return;
+        if (btn.contains(event.target) || tooltip.contains(event.target)) return;
+        closeTooltip();
+    });
 }
 
 // Save settings
