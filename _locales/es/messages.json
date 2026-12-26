@@ -84,6 +84,15 @@
   "errorCheckConnection": {
     "message": "No se pudieron cargar las tasas de cambio. Revisa tu conexión e inténtalo de nuevo."
   },
+  "errorStaleRatesLater": {
+    "message": "Las tasas de cambio están desactualizadas y no se pudieron actualizar. Inténtalo más tarde."
+  },
+  "errorInvalidBase": {
+    "message": "Ingresa un código de moneda válido de 3 letras."
+  },
+  "errorUnauthorized": {
+    "message": "No autorizado"
+  },
   "howItWorksHint": {
     "message": "Selecciona cualquier precio en una página para convertirlo al instante."
   },

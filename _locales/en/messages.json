@@ -84,6 +84,15 @@
   "errorCheckConnection": {
     "message": "Could not load exchange rates. Check your connection and try again."
   },
+  "errorStaleRatesLater": {
+    "message": "Rates are out of date and could not be refreshed. Try again later."
+  },
+  "errorInvalidBase": {
+    "message": "Enter a valid 3-letter currency code."
+  },
+  "errorUnauthorized": {
+    "message": "Unauthorized"
+  },
   "howItWorksHint": {
     "message": "Select any price on a webpage to convert it instantly."
   },

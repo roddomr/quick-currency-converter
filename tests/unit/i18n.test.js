@@ -317,4 +317,80 @@ describe('popup Spanish localization', () => {
     expect(resultText(stale.document).hasError).toBe(true);
     expect(resultText(stale.document).amount).toBe(es.errorStaleRates.message);
   });
+
+  it('localizes known background error strings in Spanish while keeping unknown short errors verbatim', async () => {
+    const es = readEsMessages();
+    const spanishI18n = createI18n(es, 'es');
+
+    const rawConnectionError = 'Could not load exchange rates. Check your connection and try again.';
+    const connectionFailed = await loadPopup({
+      handleMessage: () => ({ success: false, error: rawConnectionError }),
+      syncSeed: SYNC,
+      i18n: spanishI18n,
+    });
+    expect(resultText(connectionFailed.document).hasError).toBe(true);
+    expect(resultText(connectionFailed.document).amount).toBe(es.errorCheckConnection.message);
+    expect(resultText(connectionFailed.document).amount).toBe(
+      'No se pudieron cargar las tasas de cambio. Revisa tu conexión e inténtalo de nuevo.',
+    );
+    expect(resultText(connectionFailed.document).amount).not.toBe(rawConnectionError);
+    expect(resultText(connectionFailed.document).updated).toBe('Tasas no disponibles');
+
+    const rawLoadError = 'Could not load exchange rates. Try again.';
+    const loadFailed = await loadPopup({
+      handleMessage: () => ({ success: false, error: rawLoadError }),
+      syncSeed: SYNC,
+      i18n: spanishI18n,
+    });
+    expect(resultText(loadFailed.document).hasError).toBe(true);
+    expect(resultText(loadFailed.document).amount).toBe(es.errorLoadRates.message);
+    expect(resultText(loadFailed.document).amount).not.toBe(rawLoadError);
+    expect(resultText(loadFailed.document).updated).toBe('Tasas no disponibles');
+
+    const trimmedConnection = await loadPopup({
+      handleMessage: () => ({ success: false, error: `  ${rawConnectionError}  ` }),
+      syncSeed: SYNC,
+      i18n: spanishI18n,
+    });
+    expect(resultText(trimmedConnection.document).amount).toBe(es.errorCheckConnection.message);
+
+    const staleLater = await loadPopup({
+      handleMessage: () => ({
+        success: false,
+        error: 'Rates are out of date and could not be refreshed. Try again later.',
+      }),
+      syncSeed: SYNC,
+      i18n: spanishI18n,
+    });
+    expect(resultText(staleLater.document).hasError).toBe(true);
+    expect(resultText(staleLater.document).amount).toBe(es.errorStaleRatesLater.message);
+    expect(resultText(staleLater.document).updated).toBe('Tasas no disponibles');
+
+    const invalidBase = await loadPopup({
+      handleMessage: () => ({
+        success: false,
+        error: 'Enter a valid 3-letter currency code.',
+      }),
+      syncSeed: SYNC,
+      i18n: spanishI18n,
+    });
+    expect(resultText(invalidBase.document).hasError).toBe(true);
+    expect(resultText(invalidBase.document).amount).toBe(es.errorInvalidBase.message);
+
+    const unauthorized = await loadPopup({
+      handleMessage: () => ({ success: false, error: 'Unauthorized' }),
+      syncSeed: SYNC,
+      i18n: spanishI18n,
+    });
+    expect(resultText(unauthorized.document).hasError).toBe(true);
+    expect(resultText(unauthorized.document).amount).toBe(es.errorUnauthorized.message);
+
+    const unknownShort = await loadPopup({
+      handleMessage: () => ({ success: false, error: 'Custom upstream message' }),
+      syncSeed: SYNC,
+      i18n: spanishI18n,
+    });
+    expect(resultText(unknownShort.document).hasError).toBe(true);
+    expect(resultText(unknownShort.document).amount).toBe('Custom upstream message');
+  });
 });

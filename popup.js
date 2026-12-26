@@ -152,6 +152,23 @@ async function loadSettings() {
     });
 }
 
+function localizeBackgroundError(raw) {
+    switch (raw) {
+        case 'Could not load exchange rates. Check your connection and try again.':
+            return t('errorCheckConnection', 'Could not load exchange rates. Check your connection and try again.');
+        case 'Could not load exchange rates. Try again.':
+            return t('errorLoadRates', 'Could not load exchange rates. Try again.');
+        case 'Rates are out of date and could not be refreshed. Try again later.':
+            return t('errorStaleRatesLater', 'Rates are out of date and could not be refreshed. Try again later.');
+        case 'Enter a valid 3-letter currency code.':
+            return t('errorInvalidBase', 'Enter a valid 3-letter currency code.');
+        case 'Unauthorized':
+            return t('errorUnauthorized', 'Unauthorized');
+        default:
+            return '';
+    }
+}
+
 function readableRatesError(response, runtimeError) {
     if (runtimeError || !response) {
         return t('errorLoadRates', 'Could not load exchange rates. Try again.');
@@ -160,6 +177,10 @@ function readableRatesError(response, runtimeError) {
         return t('errorStaleRates', 'Exchange rates are out of date and could not be refreshed. Try again.');
     }
     const raw = typeof response.error === 'string' ? response.error.trim() : '';
+    const localized = localizeBackgroundError(raw);
+    if (localized) {
+        return localized;
+    }
     if (raw && raw.length <= 180 && !/[\r\n]/.test(raw)) {
         return raw;
     }
