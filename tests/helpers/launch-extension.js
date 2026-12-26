@@ -50,6 +50,10 @@ function stageExtension() {
     fs.copyFileSync(path.join(ROOT, file), path.join(dir, file));
   }
   fs.cpSync(path.join(ROOT, 'icons'), path.join(dir, 'icons'), { recursive: true });
+  const localesDir = path.join(ROOT, '_locales');
+  if (fs.existsSync(localesDir)) {
+    fs.cpSync(localesDir, path.join(dir, '_locales'), { recursive: true });
+  }
   return dir;
 }
 
@@ -59,6 +63,7 @@ export async function launchExtension() {
     `--disable-extensions-except=${extensionPath}`,
     `--load-extension=${extensionPath}`,
     '--disable-features=DisableLoadExtensionCommandLineSwitch',
+    '--lang=en-US',
     '--no-sandbox',
     '--disable-gpu',
     '--disable-dev-shm-usage',

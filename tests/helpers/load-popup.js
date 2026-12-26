@@ -9,7 +9,7 @@ export async function flush() {
   }
 }
 
-export async function loadPopup({ storage, handleMessage, syncSeed } = {}) {
+export async function loadPopup({ storage, handleMessage, syncSeed, i18n } = {}) {
   const html = fs
     .readFileSync(path.join(ROOT, 'popup.html'), 'utf8')
     .replace('<script src="popup.js"></script>', '');
@@ -77,6 +77,10 @@ export async function loadPopup({ storage, handleMessage, syncSeed } = {}) {
       },
     },
   };
+
+  if (i18n !== undefined) {
+    chrome.i18n = i18n;
+  }
 
   window.chrome = chrome;
   const script = window.document.createElement('script');

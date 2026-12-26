@@ -57,10 +57,56 @@ const elements = {
 
 let ratesError = '';
 
+function t(key, fallback, substitutions) {
+    try {
+        const i18n = typeof chrome !== 'undefined' && chrome && chrome.i18n;
+        if (i18n && typeof i18n.getMessage === 'function') {
+            const msg = substitutions === undefined
+                ? i18n.getMessage(key)
+                : i18n.getMessage(key, substitutions);
+            if (typeof msg === 'string' && msg !== '') return msg;
+        }
+    } catch (e) { /* fall through */ }
+    return fallback;
+}
+
+function applyLocalization() {
+    try {
+        const ui = typeof chrome !== 'undefined' && chrome && chrome.i18n && typeof chrome.i18n.getUILanguage === 'function'
+            ? chrome.i18n.getUILanguage()
+            : '';
+        if (ui) {
+            document.documentElement.lang = ui.split('-')[0];
+        }
+    } catch (e) { /* fall through */ }
+
+    document.querySelectorAll('[data-i18n]').forEach(el => {
+        if (el.children.length > 0) return;
+        const key = el.getAttribute('data-i18n');
+        if (!key) return;
+        el.textContent = t(key, el.textContent.trim());
+    });
+
+    document.querySelectorAll('[data-i18n-title]').forEach(el => {
+        const key = el.getAttribute('data-i18n-title');
+        if (!key) return;
+        const fallback = el.getAttribute('title') || '';
+        el.setAttribute('title', t(key, fallback));
+    });
+
+    document.querySelectorAll('[data-i18n-aria-label]').forEach(el => {
+        const key = el.getAttribute('data-i18n-aria-label');
+        if (!key) return;
+        const fallback = el.getAttribute('aria-label') || '';
+        el.setAttribute('aria-label', t(key, fallback));
+    });
+}
+
 // Initialize
 document.addEventListener('DOMContentLoaded', init);
 
 async function init() {
+    applyLocalization();
     setupKofiTooltip();
     populateCurrencySelects();
     await loadSettings();
@@ -106,25 +152,46 @@ async function loadSettings() {
     });
 }
 
+function localizeBackgroundError(raw) {
+    switch (raw) {
+        case 'Could not load exchange rates. Check your connection and try again.':
+            return t('errorCheckConnection', 'Could not load exchange rates. Check your connection and try again.');
+        case 'Could not load exchange rates. Try again.':
+            return t('errorLoadRates', 'Could not load exchange rates. Try again.');
+        case 'Rates are out of date and could not be refreshed. Try again later.':
+            return t('errorStaleRatesLater', 'Rates are out of date and could not be refreshed. Try again later.');
+        case 'Enter a valid 3-letter currency code.':
+            return t('errorInvalidBase', 'Enter a valid 3-letter currency code.');
+        case 'Unauthorized':
+            return t('errorUnauthorized', 'Unauthorized');
+        default:
+            return '';
+    }
+}
+
 function readableRatesError(response, runtimeError) {
     if (runtimeError || !response) {
-        return 'Could not load exchange rates. Try again.';
+        return t('errorLoadRates', 'Could not load exchange rates. Try again.');
     }
     if (response.stale) {
-        return 'Exchange rates are out of date and could not be refreshed. Try again.';
+        return t('errorStaleRates', 'Exchange rates are out of date and could not be refreshed. Try again.');
     }
     const raw = typeof response.error === 'string' ? response.error.trim() : '';
+    const localized = localizeBackgroundError(raw);
+    if (localized) {
+        return localized;
+    }
     if (raw && raw.length <= 180 && !/[\r\n]/.test(raw)) {
         return raw;
     }
-    return 'Could not load exchange rates. Check your connection and try again.';
+    return t('errorCheckConnection', 'Could not load exchange rates. Check your connection and try again.');
 }
 
 function showRatesError(message) {
-    ratesError = message || 'Could not load exchange rates. Try again.';
+    ratesError = message || t('errorLoadRates', 'Could not load exchange rates. Try again.');
     currentRates = {};
     elements.ratesGrid.replaceChildren();
-    elements.ratesUpdated.textContent = 'Rates unavailable';
+    elements.ratesUpdated.textContent = t('ratesUnavailable', 'Rates unavailable');
     elements.resultBox.classList.add('has-error');
     elements.resultAmount.textContent = ratesError;
     elements.resultCurrency.textContent = '';
@@ -149,7 +216,8 @@ async function fetchRates() {
             if (runtimeError || !response || !response.success || response.stale || !response.rates) {
                 showRatesError(readableRatesError(response, runtimeError));
             } else {
-                applyFreshRates(response.rates, `Last updated: ${new Date().toLocaleTimeString()}`);
+                const time = new Date().toLocaleTimeString();
+                applyFreshRates(response.rates, t('lastUpdated', `Last updated: ${time}`, [time]));
             }
             resolve();
         });
@@ -173,9 +241,10 @@ async function forceRefreshRates() {
                 if (ratesError || !Object.keys(currentRates).length) {
                     showRatesError(readableRatesError(response, runtimeError));
                 }
-                elements.ratesUpdated.textContent = 'Update failed. Try again.';
+                elements.ratesUpdated.textContent = t('updateFailed', 'Update failed. Try again.');
             } else {
-                applyFreshRates(response.rates, `Last updated: ${new Date().toLocaleTimeString()} ✓`);
+                const time = new Date().toLocaleTimeString();
+                applyFreshRates(response.rates, t('lastUpdatedRefreshed', `Last updated: ${time} ✓`, [time]));
                 convert();
             }
             resolve();
@@ -220,7 +289,7 @@ function convert() {
         elements.resultBox.classList.remove('has-error');
         elements.resultAmount.textContent = formatNumber(amount);
         elements.resultCurrency.textContent = toCurrency;
-        elements.rateInfo.textContent = 'Same currency';
+        elements.rateInfo.textContent = t('sameCurrency', 'Same currency');
         return;
     }
 
@@ -236,7 +305,7 @@ function convert() {
         elements.resultBox.classList.remove('has-error');
         elements.resultAmount.textContent = '--';
         elements.resultCurrency.textContent = '';
-        elements.rateInfo.textContent = 'Rate not available';
+        elements.rateInfo.textContent = t('rateNotAvailable', 'Rate not available');
         return;
     }
 
@@ -361,7 +430,7 @@ function saveSettings() {
         // Visual feedback
         const btn = elements.saveSettings;
         const previous = Array.from(btn.childNodes).map((node) => node.cloneNode(true));
-        btn.replaceChildren(savedCheckIcon(), document.createTextNode('Saved!'));
+        btn.replaceChildren(savedCheckIcon(), document.createTextNode(t('savedFeedback', 'Saved!')));
         btn.style.background = 'linear-gradient(135deg, #10b981 0%, #059669 100%)';
 
         setTimeout(() => {

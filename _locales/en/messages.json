@@ -1,0 +1,108 @@
+{
+  "extName": {
+    "message": "Quick Currency Converter"
+  },
+  "extDescription": {
+    "message": "Select any currency amount and instantly convert it to your preferred currency"
+  },
+  "tagline": {
+    "message": "Real-time conversion"
+  },
+  "amountLabel": {
+    "message": "Amount"
+  },
+  "fromLabel": {
+    "message": "From"
+  },
+  "toLabel": {
+    "message": "To"
+  },
+  "swapTitle": {
+    "message": "Swap currencies"
+  },
+  "settingsTitle": {
+    "message": "Selection Settings"
+  },
+  "settingsDesc": {
+    "message": "Configure the default currencies for text selection conversion"
+  },
+  "defaultSourceLabel": {
+    "message": "Default Source"
+  },
+  "defaultTargetLabel": {
+    "message": "Default Target"
+  },
+  "saveSettings": {
+    "message": "Save Settings"
+  },
+  "savedFeedback": {
+    "message": "Saved!"
+  },
+  "popularRates": {
+    "message": "Popular Rates"
+  },
+  "refreshTitle": {
+    "message": "Refresh rates"
+  },
+  "lastUpdatedPlaceholder": {
+    "message": "Last updated: --"
+  },
+  "lastUpdated": {
+    "message": "Last updated: $TIME$",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "lastUpdatedRefreshed": {
+    "message": "Last updated: $TIME$ ✓",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "ratesUnavailable": {
+    "message": "Rates unavailable"
+  },
+  "updateFailed": {
+    "message": "Update failed. Try again."
+  },
+  "sameCurrency": {
+    "message": "Same currency"
+  },
+  "rateNotAvailable": {
+    "message": "Rate not available"
+  },
+  "errorLoadRates": {
+    "message": "Could not load exchange rates. Try again."
+  },
+  "errorStaleRates": {
+    "message": "Exchange rates are out of date and could not be refreshed. Try again."
+  },
+  "errorCheckConnection": {
+    "message": "Could not load exchange rates. Check your connection and try again."
+  },
+  "errorStaleRatesLater": {
+    "message": "Rates are out of date and could not be refreshed. Try again later."
+  },
+  "errorInvalidBase": {
+    "message": "Enter a valid 3-letter currency code."
+  },
+  "errorUnauthorized": {
+    "message": "Unauthorized"
+  },
+  "howItWorksHint": {
+    "message": "Select any price on a webpage to convert it instantly."
+  },
+  "kofiLink": {
+    "message": "Support on Ko-fi"
+  },
+  "kofiHelpLabel": {
+    "message": "About Ko-fi donations"
+  },
+  "kofiTooltip": {
+    "message": "You can give a one-time or monthly donation on Ko-fi. Monthly support helps us most to keep maintaining this extension and building new ideas."
+  }
+}
