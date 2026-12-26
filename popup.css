@@ -121,6 +121,7 @@ body {
 
 .currency-select-group {
     flex: 1;
+    min-width: 0;
 }
 
 .currency-select-group select {
@@ -226,6 +227,7 @@ body {
 
 .setting-item {
     flex: 1;
+    min-width: 0;
 }
 
 .setting-item label {
@@ -380,6 +382,8 @@ body {
     font-size: 11px;
     color: rgba(255, 255, 255, 0.4);
     text-align: center;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 .footer .attribution {
@@ -462,6 +466,7 @@ body {
     line-height: 1.45;
     text-align: left;
     white-space: normal;
+    overflow-wrap: break-word;
     box-sizing: border-box;
     z-index: 20;
 }

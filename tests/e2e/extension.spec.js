@@ -378,4 +378,29 @@ test.describe.serial('extension popup', () => {
     expect(after['rates:USD'].nextUpdateAt).toBe(expiredAt);
     expect(hits).toEqual([`${API}USD`, `${API}USD`]);
   });
+
+  test('loads localized manifest, shows the one-line hint once, and fits within 360px width', async () => {
+    const page = await openPopup();
+    await expect(page.locator('#resultAmount')).toHaveText('350.00');
+    await page.setViewportSize({ width: 360, height: 760 });
+
+    const manifest = await page.evaluate(() => chrome.runtime.getManifest());
+    expect(manifest.default_locale).toBe('en');
+    expect(manifest.name).toBe('Quick Currency Converter');
+    expect(manifest.description).toBe(
+      'Select any currency amount and instantly convert it to your preferred currency',
+    );
+
+    const hintText = 'Select any price on a webpage to convert it instantly.';
+    const hintMatches = page.getByText(hintText, { exact: true });
+    await expect(hintMatches).toHaveCount(1);
+    await expect(hintMatches.first()).toBeVisible();
+
+    const widths = await page.evaluate(() => ({
+      doc: document.documentElement.scrollWidth,
+      body: document.body.scrollWidth,
+    }));
+    expect(widths.doc).toBeLessThanOrEqual(360);
+    expect(widths.body).toBeLessThanOrEqual(360);
+  });
 });

@@ -1,0 +1,99 @@
+{
+  "extName": {
+    "message": "Quick Currency Converter"
+  },
+  "extDescription": {
+    "message": "Selecciona cualquier cantidad en una moneda y conviértela al instante a tu moneda preferida"
+  },
+  "tagline": {
+    "message": "Conversión en tiempo real"
+  },
+  "amountLabel": {
+    "message": "Cantidad"
+  },
+  "fromLabel": {
+    "message": "De"
+  },
+  "toLabel": {
+    "message": "A"
+  },
+  "swapTitle": {
+    "message": "Intercambiar monedas"
+  },
+  "settingsTitle": {
+    "message": "Ajustes de selección"
+  },
+  "settingsDesc": {
+    "message": "Configura las monedas predeterminadas para convertir texto seleccionado"
+  },
+  "defaultSourceLabel": {
+    "message": "Moneda de origen"
+  },
+  "defaultTargetLabel": {
+    "message": "Moneda de destino"
+  },
+  "saveSettings": {
+    "message": "Guardar ajustes"
+  },
+  "savedFeedback": {
+    "message": "¡Guardado!"
+  },
+  "popularRates": {
+    "message": "Tasas populares"
+  },
+  "refreshTitle": {
+    "message": "Actualizar tasas"
+  },
+  "lastUpdatedPlaceholder": {
+    "message": "Última actualización: --"
+  },
+  "lastUpdated": {
+    "message": "Última actualización: $TIME$",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "lastUpdatedRefreshed": {
+    "message": "Última actualización: $TIME$ ✓",
+    "placeholders": {
+      "time": {
+        "content": "$1"
+      }
+    }
+  },
+  "ratesUnavailable": {
+    "message": "Tasas no disponibles"
+  },
+  "updateFailed": {
+    "message": "No se pudo actualizar. Inténtalo de nuevo."
+  },
+  "sameCurrency": {
+    "message": "Misma moneda"
+  },
+  "rateNotAvailable": {
+    "message": "Tasa no disponible"
+  },
+  "errorLoadRates": {
+    "message": "No se pudieron cargar las tasas de cambio. Inténtalo de nuevo."
+  },
+  "errorStaleRates": {
+    "message": "Las tasas de cambio están desactualizadas y no se pudieron actualizar. Inténtalo de nuevo."
+  },
+  "errorCheckConnection": {
+    "message": "No se pudieron cargar las tasas de cambio. Revisa tu conexión e inténtalo de nuevo."
+  },
+  "howItWorksHint": {
+    "message": "Selecciona cualquier precio en una página para convertirlo al instante."
+  },
+  "kofiLink": {
+    "message": "Apoyar en Ko-fi"
+  },
+  "kofiHelpLabel": {
+    "message": "Acerca de las donaciones en Ko-fi"
+  },
+  "kofiTooltip": {
+    "message": "Puedes hacer una donación única o mensual en Ko-fi. El apoyo mensual es el que más nos ayuda a seguir manteniendo esta extensión y creando nuevas ideas."
+  }
+}

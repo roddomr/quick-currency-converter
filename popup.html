@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Quick Currency Converter</title>
+  <title data-i18n="extName">Quick Currency Converter</title>
   <link rel="stylesheet" href="popup.css">
 </head>
 
@@ -15,7 +15,7 @@
         <span class="logo-icon">💱</span>
         <div class="logo-text">
           <h1>Quick Currency</h1>
-          <span class="tagline">Real-time conversion</span>
+          <span class="tagline" data-i18n="tagline">Real-time conversion</span>
         </div>
       </div>
     </header>
@@ -24,7 +24,7 @@
       <!-- Quick Converter -->
       <section class="converter-section">
         <div class="input-group">
-          <label for="amount">Amount</label>
+          <label for="amount" data-i18n="amountLabel">Amount</label>
           <div class="input-wrapper">
             <input type="number" id="amount" value="100" min="0" step="any">
           </div>
@@ -32,18 +32,18 @@
 
         <div class="currency-row">
           <div class="currency-select-group">
-            <label for="fromCurrency">From</label>
+            <label for="fromCurrency" data-i18n="fromLabel">From</label>
             <select id="fromCurrency"></select>
           </div>
 
-          <button class="swap-btn" id="swapBtn" title="Swap currencies">
+          <button class="swap-btn" id="swapBtn" title="Swap currencies" data-i18n-title="swapTitle">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M7 16V4M7 4L3 8M7 4l4 4M17 8v12m0 0l4-4m-4 4l-4-4" />
             </svg>
           </button>
 
           <div class="currency-select-group">
-            <label for="toCurrency">To</label>
+            <label for="toCurrency" data-i18n="toLabel">To</label>
             <select id="toCurrency"></select>
           </div>
         </div>
@@ -60,16 +60,16 @@
 
       <!-- Settings -->
       <section class="settings-section">
-        <h2 class="section-title">Selection Settings</h2>
-        <p class="section-desc">Configure the default currencies for text selection conversion</p>
+        <h2 class="section-title" data-i18n="settingsTitle">Selection Settings</h2>
+        <p class="section-desc" data-i18n="settingsDesc">Configure the default currencies for text selection conversion</p>
 
         <div class="setting-row">
           <div class="setting-item">
-            <label for="defaultSource">Default Source</label>
+            <label for="defaultSource" data-i18n="defaultSourceLabel">Default Source</label>
             <select id="defaultSource"></select>
           </div>
           <div class="setting-item">
-            <label for="defaultTarget">Default Target</label>
+            <label for="defaultTarget" data-i18n="defaultTargetLabel">Default Target</label>
             <select id="defaultTarget"></select>
           </div>
         </div>
@@ -80,15 +80,15 @@
             <polyline points="17 21 17 13 7 13 7 21" />
             <polyline points="7 3 7 8 15 8" />
           </svg>
-          Save Settings
+          <span data-i18n="saveSettings">Save Settings</span>
         </button>
       </section>
 
       <!-- Quick Rates -->
       <section class="rates-section">
         <div class="rates-header">
-          <h2 class="section-title">Popular Rates</h2>
-          <button class="refresh-btn" id="refreshRates" title="Refresh rates">
+          <h2 class="section-title" data-i18n="popularRates">Popular Rates</h2>
+          <button class="refresh-btn" id="refreshRates" title="Refresh rates" data-i18n-title="refreshTitle">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M23 4v6h-6M1 20v-6h6" />
               <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
@@ -98,20 +98,20 @@
         <div class="rates-grid" id="ratesGrid">
           <!-- Populated by JS -->
         </div>
-        <div class="rates-updated" id="ratesUpdated">
+        <div class="rates-updated" id="ratesUpdated" data-i18n="lastUpdatedPlaceholder">
           Last updated: --
         </div>
       </section>
     </main>
 
     <footer class="footer">
-      <p>Select any currency amount on a webpage to convert</p>
+      <p class="hint" data-i18n="howItWorksHint">Select any price on a webpage to convert it instantly.</p>
       <p class="attribution"><a href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">Rates By Exchange Rate API</a></p>
       <p class="support">
         <span class="kofi-support">
-          <a href="https://ko-fi.com/rodolfomorelos" target="_blank" rel="noopener noreferrer">Support on Ko-fi</a>
-          <button type="button" id="kofiHelpBtn" class="kofi-help-btn" aria-label="About Ko-fi donations" aria-describedby="kofiTooltip" aria-expanded="false">?</button>
-          <span id="kofiTooltip" class="kofi-tooltip" role="tooltip" hidden>You can give a one-time or monthly donation on Ko-fi. Monthly support helps us most to keep maintaining this extension and building new ideas.</span>
+          <a href="https://ko-fi.com/rodolfomorelos" target="_blank" rel="noopener noreferrer" data-i18n="kofiLink">Support on Ko-fi</a>
+          <button type="button" id="kofiHelpBtn" class="kofi-help-btn" aria-label="About Ko-fi donations" data-i18n-aria-label="kofiHelpLabel" aria-describedby="kofiTooltip" aria-expanded="false">?</button>
+          <span id="kofiTooltip" class="kofi-tooltip" role="tooltip" data-i18n="kofiTooltip" hidden>You can give a one-time or monthly donation on Ko-fi. Monthly support helps us most to keep maintaining this extension and building new ideas.</span>
         </span>
       </p>
     </footer>
