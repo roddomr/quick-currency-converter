@@ -6,7 +6,8 @@
     "test": "vitest run",
     "test:timing": "node --test tests/parsing-timing.test.cjs",
     "test:e2e": "playwright test",
-    "test:all": "vitest run && node --test tests/parsing-timing.test.cjs && playwright test"
+    "test:all": "vitest run && node --test tests/parsing-timing.test.cjs && playwright test",
+    "package": "node scripts/package.cjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.58.2",
