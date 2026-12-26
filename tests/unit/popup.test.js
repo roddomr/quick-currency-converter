@@ -1,5 +1,8 @@
+import fs from 'fs';
+import path from 'path';
+import { JSDOM } from 'jsdom';
 import { describe, expect, it } from 'vitest';
-import { API_PREFIX, DEFAULT_CACHE_TTL_MS, bootBackground, okRates } from '../helpers/load-background.js';
+import { API_PREFIX, DEFAULT_CACHE_TTL_MS, ROOT, bootBackground, okRates } from '../helpers/load-background.js';
 import { formatMoney, loadPopup, resultText } from '../helpers/load-popup.js';
 
 const RATES = { USD: 1, EUR: 0.92, GBP: 0.79, JPY: 149.25, MXN: 3.5, CAD: 1.36, AUD: 1.53 };
@@ -358,5 +361,129 @@ describe('popup attribution link', () => {
     expect(relTokens).toContain('noreferrer');
     expect(link.textContent).toBe('Rates By Exchange Rate API');
     expect(popup.document.querySelectorAll('img, iframe, script[src^="http"]')).toHaveLength(0);
+  });
+});
+
+describe('popup Ko-fi support link and tooltip', () => {
+  it('renders the Ko-fi link, ? button, and hidden tooltip with expected attributes and copy', async () => {
+    const popup = await open(() => successReply());
+    const link = popup.document.querySelector('a[href="https://ko-fi.com/rodolfomorelos"]');
+    expect(link).not.toBeNull();
+    expect(link.getAttribute('href')).toBe('https://ko-fi.com/rodolfomorelos');
+    expect(link.getAttribute('target')).toBe('_blank');
+    const relTokens = (link.getAttribute('rel') || '').trim().split(/\s+/);
+    expect(relTokens).toContain('noopener');
+    expect(relTokens).toContain('noreferrer');
+    expect(link.textContent.trim()).toBe('Support on Ko-fi');
+
+    const btn = popup.document.getElementById('kofiHelpBtn');
+    const tooltip = popup.document.getElementById('kofiTooltip');
+    expect(btn).not.toBeNull();
+    expect(tooltip).not.toBeNull();
+    expect(btn.tagName).toBe('BUTTON');
+    expect(btn.getAttribute('type')).toBe('button');
+    expect(btn.textContent.trim()).toBe('?');
+    expect((btn.getAttribute('aria-label') || '').trim().length).toBeGreaterThan(0);
+    expect(btn.getAttribute('aria-describedby')).toBe(tooltip.id);
+    expect(btn.getAttribute('aria-expanded')).toBe('false');
+
+    expect(tooltip.getAttribute('role')).toBe('tooltip');
+    expect(tooltip.hidden).toBe(true);
+    expect(tooltip.hasAttribute('hidden')).toBe(true);
+    expect(tooltip.textContent).toMatch(/one-time/i);
+    expect(tooltip.textContent).toMatch(/monthly/i);
+    expect(tooltip.textContent).toMatch(/maintain/i);
+    expect(tooltip.textContent).toMatch(/new ideas/i);
+  });
+
+  it('shows and hides the tooltip on hover and focus while syncing aria-expanded', async () => {
+    const popup = await open(() => successReply());
+    const btn = popup.document.getElementById('kofiHelpBtn');
+    const tooltip = popup.document.getElementById('kofiTooltip');
+
+    expect(tooltip.hidden).toBe(true);
+    expect(btn.getAttribute('aria-expanded')).toBe('false');
+
+    btn.dispatchEvent(new popup.window.MouseEvent('mouseenter'));
+    expect(tooltip.hidden).toBe(false);
+    expect(btn.getAttribute('aria-expanded')).toBe('true');
+
+    btn.dispatchEvent(new popup.window.MouseEvent('mouseleave'));
+    expect(tooltip.hidden).toBe(true);
+    expect(btn.getAttribute('aria-expanded')).toBe('false');
+
+    btn.dispatchEvent(new popup.window.FocusEvent('focus'));
+    expect(tooltip.hidden).toBe(false);
+    expect(btn.getAttribute('aria-expanded')).toBe('true');
+
+    btn.dispatchEvent(new popup.window.FocusEvent('blur'));
+    expect(tooltip.hidden).toBe(true);
+    expect(btn.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('pins open on click across mouseleave/blur and closes on second click, Escape, or outside click', async () => {
+    const popup = await open(() => successReply());
+    const btn = popup.document.getElementById('kofiHelpBtn');
+    const tooltip = popup.document.getElementById('kofiTooltip');
+
+    btn.dispatchEvent(new popup.window.MouseEvent('click', { bubbles: true }));
+    expect(tooltip.hidden).toBe(false);
+    expect(btn.getAttribute('aria-expanded')).toBe('true');
+
+    btn.dispatchEvent(new popup.window.MouseEvent('mouseleave'));
+    expect(tooltip.hidden).toBe(false);
+    expect(btn.getAttribute('aria-expanded')).toBe('true');
+
+    btn.dispatchEvent(new popup.window.FocusEvent('blur'));
+    expect(tooltip.hidden).toBe(false);
+    expect(btn.getAttribute('aria-expanded')).toBe('true');
+
+    btn.dispatchEvent(new popup.window.MouseEvent('click', { bubbles: true }));
+    expect(tooltip.hidden).toBe(true);
+    expect(btn.getAttribute('aria-expanded')).toBe('false');
+
+    btn.dispatchEvent(new popup.window.MouseEvent('click', { bubbles: true }));
+    expect(tooltip.hidden).toBe(false);
+    expect(btn.getAttribute('aria-expanded')).toBe('true');
+
+    popup.document.dispatchEvent(new popup.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(tooltip.hidden).toBe(true);
+    expect(btn.getAttribute('aria-expanded')).toBe('false');
+
+    btn.dispatchEvent(new popup.window.MouseEvent('click', { bubbles: true }));
+    expect(tooltip.hidden).toBe(false);
+    expect(btn.getAttribute('aria-expanded')).toBe('true');
+
+    tooltip.dispatchEvent(new popup.window.MouseEvent('click', { bubbles: true }));
+    expect(tooltip.hidden).toBe(false);
+    expect(btn.getAttribute('aria-expanded')).toBe('true');
+
+    popup.document.body.dispatchEvent(new popup.window.MouseEvent('click', { bubbles: true }));
+    expect(tooltip.hidden).toBe(true);
+    expect(btn.getAttribute('aria-expanded')).toBe('false');
+
+    btn.dispatchEvent(new popup.window.MouseEvent('mouseenter'));
+    expect(tooltip.hidden).toBe(false);
+    popup.document.dispatchEvent(new popup.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(tooltip.hidden).toBe(true);
+    expect(btn.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('keeps popup CSP clean with only popup.js, no inline handlers, and no img/iframe elements', async () => {
+    const popup = await open(() => successReply());
+    const rawHtml = fs.readFileSync(path.join(ROOT, 'popup.html'), 'utf8');
+    const rawDoc = new JSDOM(rawHtml).window.document;
+
+    const scripts = Array.from(rawDoc.querySelectorAll('script'));
+    expect(scripts).toHaveLength(1);
+    expect(scripts[0].getAttribute('src')).toBe('popup.js');
+    expect(scripts[0].textContent.trim()).toBe('');
+
+    expect(popup.document.querySelectorAll('img, iframe')).toHaveLength(0);
+
+    const inlineHandlers = Array.from(popup.document.querySelectorAll('*'))
+      .flatMap((el) => Array.from(el.attributes).map((attr) => attr.name.toLowerCase()))
+      .filter((name) => name.startsWith('on'));
+    expect(inlineHandlers).toEqual([]);
   });
 });

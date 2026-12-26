@@ -207,6 +207,65 @@ test.describe.serial('extension popup', () => {
     expect(relTokens).toContain('noreferrer');
   });
 
+  test('shows the Ko-fi support link and ? tooltip inside the popup without contacting Ko-fi', async () => {
+    const kofiRequests = [];
+    const onRequest = (request) => {
+      if (request.url().includes('ko-fi.com')) {
+        kofiRequests.push(request.url());
+      }
+    };
+    context.on('request', onRequest);
+
+    try {
+      const page = await openPopup();
+      await expect(page.locator('#resultAmount')).toHaveText('350.00');
+      await page.setViewportSize({ width: 360, height: 760 });
+
+      const kofiLink = page.locator('a[href="https://ko-fi.com/rodolfomorelos"]');
+      await expect(kofiLink).toBeVisible();
+      await expect(kofiLink).toHaveText('Support on Ko-fi');
+      await expect(kofiLink).toHaveAttribute('href', 'https://ko-fi.com/rodolfomorelos');
+      await expect(kofiLink).toHaveAttribute('target', '_blank');
+      const rel = (await kofiLink.getAttribute('rel')) || '';
+      const relTokens = rel.trim().split(/\s+/);
+      expect(relTokens).toContain('noopener');
+      expect(relTokens).toContain('noreferrer');
+
+      const helpBtn = page.locator('#kofiHelpBtn');
+      const tooltip = page.locator('#kofiTooltip');
+      await expect(helpBtn).toBeVisible();
+      await expect(tooltip).toBeHidden();
+
+      await helpBtn.click();
+      await expect(tooltip).toBeVisible();
+      await expect(helpBtn).toHaveAttribute('aria-expanded', 'true');
+
+      const box = await tooltip.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(360);
+      expect(box.y).toBeGreaterThanOrEqual(0);
+
+      const widths = await page.evaluate(() => ({
+        doc: document.documentElement.scrollWidth,
+        body: document.body.scrollWidth,
+      }));
+      expect(widths.doc).toBeLessThanOrEqual(360);
+      expect(widths.body).toBeLessThanOrEqual(360);
+
+      const attributionLink = page.locator('a[href="https://www.exchangerate-api.com"]');
+      await expect(attributionLink).toBeVisible();
+
+      await page.keyboard.press('Escape');
+      await expect(tooltip).toBeHidden();
+      await expect(helpBtn).toHaveAttribute('aria-expanded', 'false');
+
+      expect(kofiRequests).toEqual([]);
+    } finally {
+      context.off('request', onRequest);
+    }
+  });
+
   test('shows a readable error when the API fails, then clears it', async () => {
     behavior = 'fail';
     const page = await openPopup();
